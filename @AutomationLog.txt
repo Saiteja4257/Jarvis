@@ -1,0 +1,1 @@
+2026-12-25 12:45:21.095 <stdin>[23] <module> -> Find Control Timeout(10s): {Name: 'TestWin', ControlType: WindowControl}
