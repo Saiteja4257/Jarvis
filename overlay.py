@@ -426,7 +426,7 @@ def _draw_bevel_disk(target: Image.Image, cx: float, cy: float, r: float, stops,
     d = ImageDraw.Draw(target)
     # Recessed dark bezel groove + subtle underside drop shadow
     sr = (r + 1.6) * s
-    d.ellipse((cx*s - sr, cy*s - sr, cx*s + sr, cy*s + sr + 1.2*s), fill=(2, 2, 2, 240))
+    d.ellipse((cx*s - sr, cy*s - sr, cx*s + sr, cy*s + sr + 1.2*s), fill=(16, 16, 18, 225))
     rr = round(r * s)
     bw = bh = rr * 2 + 1
     fill_img = _vgrad(bw, bh, stops)
@@ -456,33 +456,33 @@ def _draw_hd_text(target: Image.Image, xy, text: str, font_spec, fill_rgb: tuple
 
 @lru_cache(maxsize=128)
 def _pill_backdrop_1x(width: int, alpha_scale: float = 1.0):
-    """4x-supersampled solid pure-black 3D chassis with subtle monochrome rim and ambient drop shadow."""
+    """4x-supersampled matte dark charcoal (#1c1c1c) 3D bar matching the reference theme."""
     hi_w, hi_h = width * SCALE, HEIGHT * SCALE
     layer = Image.new("RGBA", (hi_w, hi_h))
 
     shadow = Image.new("RGBA", (hi_w, hi_h))
     ImageDraw.Draw(shadow).rounded_rectangle(
         (4*SCALE, (PILL_CY - 28)*SCALE, hi_w - 4*SCALE, (PILL_CY + 32)*SCALE), 30*SCALE,
-        fill=(0, 0, 0, round(210 * alpha_scale)),
+        fill=(0, 0, 0, round(150 * alpha_scale)),
     )
     layer.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(radius=2.5*SCALE)))
 
     ImageDraw.Draw(layer).rounded_rectangle(
         (4*SCALE, (PILL_CY - 30)*SCALE, hi_w - 4*SCALE, (PILL_CY + 30)*SCALE), 30*SCALE,
-        fill=(0, 0, 0, 255),
+        fill=(24, 24, 24, 255),
     )
     _draw_bevel_pill(
         layer,
         (5*SCALE, (PILL_CY - 29)*SCALE, hi_w - 5*SCALE, (PILL_CY + 29)*SCALE),
         29 * SCALE,
         stops=[
-            (0.0, (4, 4, 5, 255)),
-            (0.35, (1, 1, 2, 255)),
-            (1.0, (0, 0, 0, 255)),
+            (0.0, (32, 32, 34, 255)),
+            (0.35, (28, 28, 28, 255)),
+            (1.0, (24, 24, 24, 255)),
         ],
-        top_rim_alpha=42,
-        bot_rim_alpha=12,
-        rim_rgb=(110, 110, 118),
+        top_rim_alpha=64,
+        bot_rim_alpha=18,
+        rim_rgb=(82, 82, 88),
     )
     out = layer.convert("RGBa").resize((width, HEIGHT), Image.Resampling.LANCZOS).convert("RGBA")
     if alpha_scale < 0.99:
@@ -506,47 +506,47 @@ def _pill_clip_mask_1x(width: int):
 def _draw_mic_vector(canvas, draw, x, y, muted, hovered):
     s = SCALE
     if muted:
-        stops = [(0.0, (12, 12, 14, 255)), (1.0, (2, 2, 3, 255))]
-        rim_rgb, rim_a = (230, 230, 235), 115 if hovered else 80
-        fg = (135, 135, 142, 255)
+        stops = [(0.0, (32, 32, 34, 255)), (1.0, (20, 20, 22, 255))]
+        rim_rgb, rim_a = (210, 210, 216), 115 if hovered else 75
+        fg = (148, 148, 154, 255)
     elif hovered:
-        stops = [(0.0, (24, 24, 28, 255)), (1.0, (5, 5, 7, 255))]
-        rim_rgb, rim_a = (240, 240, 245), 130
+        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
+        rim_rgb, rim_a = (240, 240, 245), 135
         fg = (255, 255, 255, 255)
     else:
-        stops = [(0.0, (14, 14, 17, 255)), (1.0, (2, 2, 3, 255))]
-        rim_rgb, rim_a = (135, 135, 142), 68
+        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
+        rim_rgb, rim_a = (128, 128, 134), 72
         fg = (255, 255, 255, 255)
     _draw_bevel_disk(canvas, x, y, 20.5, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
 
-    for dy, col in ((1.2, (0, 0, 0, 240)), (0.0, fg)):
+    for dy, col in ((1.2, (14, 14, 16, 220)), (0.0, fg)):
         yy = y + dy
         draw.rounded_rectangle(((x - 4.3)*s, (yy - 12.2)*s, (x + 4.3)*s, (yy + 1.8)*s), round(4.3*s), fill=col)
         draw.arc(((x - 8.6)*s, (yy - 5.2)*s, (x + 8.6)*s, (yy + 6.8)*s), 0, 180, fill=col, width=round(2.5*s))
         draw.line((x*s, (yy + 6.8)*s, x*s, (yy + 11.4)*s), fill=col, width=round(2.5*s))
         draw.line(((x - 5.0)*s, (yy + 11.4)*s, (x + 5.0)*s, (yy + 11.4)*s), fill=col, width=round(2.5*s))
     if muted:
-        draw.line(((x - 10.2)*s, (y + 11.2)*s, (x + 10.2)*s, (y - 9.0)*s), fill=(0, 0, 0, 240), width=round(2.8*s))
+        draw.line(((x - 10.2)*s, (y + 11.2)*s, (x + 10.2)*s, (y - 9.0)*s), fill=(14, 14, 16, 220), width=round(2.8*s))
         draw.line(((x - 10.2)*s, (y + 10.0)*s, (x + 10.2)*s, (y - 10.2)*s), fill=(255, 255, 255, 255), width=round(2.8*s))
 
 
 def _draw_speaker_vector(canvas, draw, x, y, muted, hovered):
     s = SCALE
     if muted:
-        stops = [(0.0, (12, 12, 14, 255)), (1.0, (2, 2, 3, 255))]
-        rim_rgb, rim_a = (200, 200, 206), 95 if hovered else 65
-        fg = (142, 142, 148, 255)
+        stops = [(0.0, (32, 32, 34, 255)), (1.0, (20, 20, 22, 255))]
+        rim_rgb, rim_a = (190, 190, 196), 95 if hovered else 65
+        fg = (152, 152, 158, 255)
     elif hovered:
-        stops = [(0.0, (24, 24, 28, 255)), (1.0, (5, 5, 7, 255))]
-        rim_rgb, rim_a = (240, 240, 245), 130
+        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
+        rim_rgb, rim_a = (240, 240, 245), 135
         fg = (255, 255, 255, 255)
     else:
-        stops = [(0.0, (14, 14, 17, 255)), (1.0, (2, 2, 3, 255))]
-        rim_rgb, rim_a = (135, 135, 142), 68
+        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
+        rim_rgb, rim_a = (128, 128, 134), 72
         fg = (255, 255, 255, 255)
     _draw_bevel_disk(canvas, x, y, 20.5, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
 
-    for dy, col in ((1.2, (0, 0, 0, 240)), (0.0, fg)):
+    for dy, col in ((1.2, (14, 14, 16, 220)), (0.0, fg)):
         yy = y + dy
         cone = [(x - 10.8, yy - 4.2), (x - 6.0, yy - 4.2), (x - 0.8, yy - 9.2), (x - 0.8, yy + 9.2), (x - 6.0, yy + 4.2), (x - 10.8, yy + 4.2)]
         draw.polygon([(px*s, py*s) for px, py in cone], fill=col)
@@ -554,7 +554,7 @@ def _draw_speaker_vector(canvas, draw, x, y, muted, hovered):
             draw.arc(((x - 4.8)*s, (yy - 6.6)*s, (x + 6.6)*s, (yy + 6.6)*s), -45, 45, fill=col, width=round(2.4*s))
             draw.arc(((x - 8.0)*s, (yy - 11.2)*s, (x + 11.4)*s, (yy + 11.2)*s), -45, 45, fill=col, width=round(2.4*s))
     if muted:
-        for dy, col in ((1.2, (0, 0, 0, 240)), (0.0, (255, 255, 255, 255))):
+        for dy, col in ((1.2, (14, 14, 16, 220)), (0.0, (255, 255, 255, 255))):
             yy = y + dy
             draw.line(((x + 3.2)*s, (yy - 4.0)*s, (x + 10.4)*s, (yy + 4.0)*s), fill=col, width=round(2.6*s))
             draw.line(((x + 3.2)*s, (yy + 4.0)*s, (x + 10.4)*s, (yy - 4.0)*s), fill=col, width=round(2.6*s))
@@ -563,17 +563,17 @@ def _draw_speaker_vector(canvas, draw, x, y, muted, hovered):
 def _draw_close_vector(canvas, draw, x, y, hovered):
     s = SCALE
     if hovered:
-        stops = [(0.0, (26, 26, 30, 255)), (1.0, (6, 6, 8, 255))]
-        rim_rgb, rim_a = (240, 240, 245), 130
+        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
+        rim_rgb, rim_a = (240, 240, 245), 135
         fg = (255, 255, 255, 255)
     else:
-        stops = [(0.0, (14, 14, 17, 255)), (1.0, (2, 2, 3, 255))]
-        rim_rgb, rim_a = (135, 135, 142), 68
+        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
+        rim_rgb, rim_a = (128, 128, 134), 72
         fg = (248, 248, 252, 255)
     _draw_bevel_disk(canvas, x, y, 19.0, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
 
     r = 7.8
-    for dy, col in ((1.2, (0, 0, 0, 240)), (0.0, fg)):
+    for dy, col in ((1.2, (14, 14, 16, 220)), (0.0, fg)):
         yy = y + dy
         draw.line(((x - r)*s, (yy - r)*s, (x + r)*s, (yy + r)*s), fill=col, width=round(2.6*s))
         draw.line(((x - r)*s, (yy + r)*s, (x + r)*s, (yy - r)*s), fill=col, width=round(2.6*s))
@@ -600,16 +600,16 @@ def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn):
         st_rgb = (255, 255, 255) if active else (215, 215, 220)
 
     # Monochrome 3D LED indicator dot
-    draw.ellipse((119 * SCALE, (PILL_CY + 6.5) * SCALE, 128 * SCALE, (PILL_CY + 15.5) * SCALE), fill=(0, 0, 0, 240))
+    draw.ellipse((119 * SCALE, (PILL_CY + 6.5) * SCALE, 128 * SCALE, (PILL_CY + 15.5) * SCALE), fill=(14, 14, 16, 225))
     draw.ellipse((119.5 * SCALE, (PILL_CY + 6) * SCALE, 127.5 * SCALE, (PILL_CY + 14) * SCALE), fill=(*dot_rgb, 255))
     draw.ellipse((121.3 * SCALE, (PILL_CY + 7.4) * SCALE, 123.7 * SCALE, (PILL_CY + 9.8) * SCALE), fill=(255, 255, 255, 215))
 
-    # Right wing: monochrome black/white toggled Live chip + Close 3D cap
+    # Right wing: matte charcoal toggled Live chip + Close 3D cap
     lx1, ly1, lx2, ly2 = LIVE_RECT
     if live:
         chip_stops = [
-            (0.0, (24, 24, 28, 255) if hover_btn == "live" else (16, 16, 19, 255)),
-            (1.0, (5, 5, 7, 255) if hover_btn == "live" else (3, 3, 4, 255)),
+            (0.0, (47, 47, 50, 255) if hover_btn == "live" else (38, 38, 40, 255)),
+            (1.0, (30, 30, 32, 255) if hover_btn == "live" else (24, 24, 26, 255)),
         ]
         chip_rim, chip_rim_a = (242, 242, 248), 165 if hover_btn == "live" else 130
         chip_bot_a = 55
@@ -618,24 +618,24 @@ def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn):
         txt = "Live screen"
     else:
         chip_stops = [
-            (0.0, (16, 16, 19, 255) if hover_btn == "live" else (9, 9, 11, 255)),
-            (1.0, (3, 3, 4, 255) if hover_btn == "live" else (1, 1, 2, 255)),
+            (0.0, (34, 34, 36, 255) if hover_btn == "live" else (28, 28, 30, 255)),
+            (1.0, (22, 22, 24, 255) if hover_btn == "live" else (19, 19, 21, 255)),
         ]
-        chip_rim, chip_rim_a = (128, 128, 136), 85 if hover_btn == "live" else 52
-        chip_bot_a = 14
-        chip_dot = (132, 132, 138)
-        txt_rgb = (205, 205, 212)
+        chip_rim, chip_rim_a = (135, 135, 142), 95 if hover_btn == "live" else 60
+        chip_bot_a = 16
+        chip_dot = (142, 142, 148)
+        txt_rgb = (212, 212, 218)
         txt = "On demand"
 
-    draw.rounded_rectangle(((lx1 - 1)*SCALE, (ly1 - 1)*SCALE, (lx2 + 1)*SCALE, (ly2 + 1)*SCALE), 21*SCALE, fill=(0, 0, 0, 245))
+    draw.rounded_rectangle(((lx1 - 1)*SCALE, (ly1 - 1)*SCALE, (lx2 + 1)*SCALE, (ly2 + 1)*SCALE), 21*SCALE, fill=(16, 16, 18, 225))
     _draw_bevel_pill(canvas, (lx1*SCALE, ly1*SCALE, lx2*SCALE, ly2*SCALE), 20*SCALE, chip_stops, top_rim_alpha=chip_rim_a, bot_rim_alpha=chip_bot_a, rim_rgb=chip_rim)
     draw.ellipse(((lx1 + 15) * SCALE, (PILL_CY - 4.8) * SCALE, (lx1 + 24.6) * SCALE, (PILL_CY + 4.8) * SCALE), fill=(*chip_dot, 255))
     draw.ellipse(((lx1 + 17) * SCALE, (PILL_CY - 3.2) * SCALE, (lx1 + 19.8) * SCALE, (PILL_CY - 0.4) * SCALE), fill=(255, 255, 255, 215))
 
-    # Engraved monochrome 3D vertical divider
+    # Engraved vertical divider
     div_x = lx2 + 14.5
-    draw.line((div_x * SCALE, (PILL_CY - 16) * SCALE, div_x * SCALE, (PILL_CY + 16) * SCALE), fill=(0, 0, 0, 255), width=round(1.2*SCALE))
-    draw.line(((div_x + 1.5) * SCALE, (PILL_CY - 16) * SCALE, (div_x + 1.5) * SCALE, (PILL_CY + 16) * SCALE), fill=(76, 76, 82, 115), width=SCALE)
+    draw.line((div_x * SCALE, (PILL_CY - 16) * SCALE, div_x * SCALE, (PILL_CY + 16) * SCALE), fill=(18, 18, 20, 235), width=round(1.2*SCALE))
+    draw.line(((div_x + 1.5) * SCALE, (PILL_CY - 16) * SCALE, (div_x + 1.5) * SCALE, (PILL_CY + 16) * SCALE), fill=(72, 72, 78, 125), width=SCALE)
     _draw_close_vector(canvas, draw, CLOSE_X, CLOSE_Y, hover_btn == "close")
 
     # Downsample vectors cleanly with premultiplied RGBa, THEN draw crisp 1x HD typography
