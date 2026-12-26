@@ -579,16 +579,39 @@ def _draw_close_vector(canvas, draw, x, y, hovered):
         draw.line(((x - r)*s, (yy + r)*s, (x + r)*s, (yy - r)*s), fill=col, width=round(2.6*s))
 
 
+def _layout_coords(layout: str = "center") -> dict:
+    """Single source of truth for control positions across centered, right-expanding, and left-expanding layouts."""
+    if layout == "right":
+        lw_shift, rw_shift, icon_x = WIDTH, 0, PAD_X
+    elif layout == "left":
+        lw_shift, rw_shift, icon_x = 0, -WIDTH, PAD_X + PILL_WIDTH - WIDTH
+    else:
+        lw_shift, rw_shift, icon_x = 0, 0, (EXPANDED_WIDTH - WIDTH) // 2
+    return {
+        "layout": layout,
+        "lw_shift": lw_shift,
+        "rw_shift": rw_shift,
+        "icon_x": icon_x,
+        "icon_cx": icon_x + WIDTH // 2,
+        "mic_x": MIC_X + lw_shift,
+        "speaker_x": SPEAKER_X + lw_shift,
+        "live_rect": (LIVE_RECT[0] + rw_shift, LIVE_RECT[1], LIVE_RECT[2] + rw_shift, LIVE_RECT[3]),
+        "close_x": CLOSE_X + rw_shift,
+    }
+
+
 @lru_cache(maxsize=64)
-def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn):
-    """Render monochrome pure-black 3D wing controls + larger high-definition 1x typography."""
+def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn, layout: str = "center"):
+    """Render monochrome pure-black 3D wing controls + larger high-definition 1x typography for the given layout."""
+    cfg = _layout_coords(layout)
+    lw_s, rw_s = cfg["lw_shift"], cfg["rw_shift"]
     hi = (PILL_WIDTH * SCALE, HEIGHT * SCALE)
     canvas = Image.new("RGBA", hi)
     draw = ImageDraw.Draw(canvas)
     active = bool(state)
 
-    _draw_mic_vector(canvas, draw, MIC_X, MIC_Y, mic_muted, hover_btn == "mic")
-    _draw_speaker_vector(canvas, draw, SPEAKER_X, SPEAKER_Y, muted, hover_btn == "speaker")
+    _draw_mic_vector(canvas, draw, cfg["mic_x"], MIC_Y, mic_muted, hover_btn == "mic")
+    _draw_speaker_vector(canvas, draw, cfg["speaker_x"], SPEAKER_Y, muted, hover_btn == "speaker")
 
     if mic_muted and (not active or state == "Listening"):
         st_text = "Mic muted"
@@ -600,12 +623,12 @@ def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn):
         st_rgb = (255, 255, 255) if active else (215, 215, 220)
 
     # Monochrome 3D LED indicator dot
-    draw.ellipse((119 * SCALE, (PILL_CY + 6.5) * SCALE, 128 * SCALE, (PILL_CY + 15.5) * SCALE), fill=(14, 14, 16, 225))
-    draw.ellipse((119.5 * SCALE, (PILL_CY + 6) * SCALE, 127.5 * SCALE, (PILL_CY + 14) * SCALE), fill=(*dot_rgb, 255))
-    draw.ellipse((121.3 * SCALE, (PILL_CY + 7.4) * SCALE, 123.7 * SCALE, (PILL_CY + 9.8) * SCALE), fill=(255, 255, 255, 215))
+    draw.ellipse(((119 + lw_s) * SCALE, (PILL_CY + 6.5) * SCALE, (128 + lw_s) * SCALE, (PILL_CY + 15.5) * SCALE), fill=(14, 14, 16, 225))
+    draw.ellipse(((119.5 + lw_s) * SCALE, (PILL_CY + 6) * SCALE, (127.5 + lw_s) * SCALE, (PILL_CY + 14) * SCALE), fill=(*dot_rgb, 255))
+    draw.ellipse(((121.3 + lw_s) * SCALE, (PILL_CY + 7.4) * SCALE, (123.7 + lw_s) * SCALE, (PILL_CY + 9.8) * SCALE), fill=(255, 255, 255, 215))
 
     # Right wing: matte charcoal toggled Live chip + Close 3D cap
-    lx1, ly1, lx2, ly2 = LIVE_RECT
+    lx1, ly1, lx2, ly2 = cfg["live_rect"]
     if live:
         chip_stops = [
             (0.0, (47, 47, 50, 255) if hover_btn == "live" else (38, 38, 40, 255)),
@@ -636,14 +659,18 @@ def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn):
     div_x = lx2 + 14.5
     draw.line((div_x * SCALE, (PILL_CY - 16) * SCALE, div_x * SCALE, (PILL_CY + 16) * SCALE), fill=(18, 18, 20, 235), width=round(1.2*SCALE))
     draw.line(((div_x + 1.5) * SCALE, (PILL_CY - 16) * SCALE, (div_x + 1.5) * SCALE, (PILL_CY + 16) * SCALE), fill=(72, 72, 78, 125), width=SCALE)
-    _draw_close_vector(canvas, draw, CLOSE_X, CLOSE_Y, hover_btn == "close")
+    _draw_close_vector(canvas, draw, cfg["close_x"], CLOSE_Y, hover_btn == "close")
 
     # Downsample vectors cleanly with premultiplied RGBa, THEN draw crisp 1x HD typography
     full = canvas.convert("RGBa").resize((PILL_WIDTH, HEIGHT), Image.Resampling.LANCZOS).convert("RGBA")
-    _draw_hd_text(full, (119, PILL_CY - 13), "JARVIS", (13.5, True), (205, 205, 212), anchor="lm")
-    _draw_hd_text(full, (134, PILL_CY + 10), st_text, (18.0, False), st_rgb, anchor="lm")
+    _draw_hd_text(full, (119 + lw_s, PILL_CY - 13), "JARVIS", (13.5, True), (205, 205, 212), anchor="lm")
+    _draw_hd_text(full, (134 + lw_s, PILL_CY + 10), st_text, (18.0, False), st_rgb, anchor="lm")
     _draw_hd_text(full, (lx1 + 32, PILL_CY), txt, (17.5, False), txt_rgb, anchor="lm")
 
+    if layout == "right":
+        return full.crop((WIDTH, 0, PILL_WIDTH, HEIGHT)), None
+    if layout == "left":
+        return full.crop((0, 0, PILL_WIDTH - WIDTH, HEIGHT)), None
     left_wing = full.crop((0, 0, (PILL_WIDTH - WIDTH) // 2, HEIGHT))
     right_wing = full.crop(((PILL_WIDTH + WIDTH) // 2, 0, PILL_WIDTH, HEIGHT))
     return left_wing, right_wing
@@ -680,13 +707,14 @@ def _sliced_backdrop(cur_w: int, alpha_scale: float):
     return _slice_pill_image(_pill_backdrop_1x(PILL_WIDTH, 1.0), cur_w, alpha_scale)
 
 
-def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None, progress=None, bounce_y=0.0, blink=0.0, implode=0.0):
+def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None, progress=None, bounce_y=0.0, blink=0.0, implode=0.0, layout: str = "center"):
     if progress is None:
         progress = 1.0 if width > WIDTH else 0.0
     progress = max(0.0, min(1.08, float(progress)))
 
     frame = Image.new("RGBA", (width, HEIGHT))
     mid = width // 2
+    cfg = _layout_coords(layout)
     active = bool(state)
     color = "#ffffff" if active else "#c8ccd4"
     shade_color = color if active else ("#d0d4dc" if progress > 0.1 else "#040406")
@@ -696,8 +724,14 @@ def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None
         vis_w += 1
     vis_w = min(width, max(WIDTH, vis_w))
 
+    icon_x = cfg["icon_x"] if width == EXPANDED_WIDTH else (mid - WIDTH // 2)
     if vis_w > WIDTH + 4 and progress > 0.02:
-        pill_left = mid - vis_w // 2
+        if layout == "right" and width == EXPANDED_WIDTH:
+            pill_left = PAD_X
+        elif layout == "left" and width == EXPANDED_WIDTH:
+            pill_left = PAD_X + PILL_WIDTH - vis_w
+        else:
+            pill_left = mid - vis_w // 2
         backdrop_alpha = min(1.0, progress / 0.35)
         backdrop = _sliced_backdrop(vis_w, backdrop_alpha)
         frame.alpha_composite(backdrop, (pill_left, 0))
@@ -705,21 +739,32 @@ def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None
         if progress > 0.14:
             wing_alpha = min(1.0, (progress - 0.14) / 0.55)
             wing_hover = hover_btn if hover_btn in ("mic", "speaker", "live", "close") else None
-            left_w, right_w = _wings_1x(state, live, muted, mic_muted, wing_hover)
-            wing_len = left_w.width
-            half_wing = min(wing_len, (vis_w - WIDTH) // 2)
-            if half_wing > 4:
-                shift = max(0, wing_len - half_wing)
-                lw_part = left_w.crop((shift, 0, wing_len, HEIGHT))
-                rw_part = right_w.crop((0, 0, wing_len - shift, HEIGHT))
-                wings = Image.new("RGBA", (vis_w, HEIGHT))
-                wings.paste(lw_part, (0, 0))
-                wings.paste(rw_part, (vis_w - rw_part.width, 0))
-                clip = _slice_pill_image(_pill_clip_mask_1x(PILL_WIDTH), vis_w, wing_alpha)
-                wings.putalpha(ImageChops.darker(wings.getchannel("A"), clip))
-                frame.alpha_composite(wings, (pill_left, 0))
+            part_a, part_b = _wings_1x(state, live, muted, mic_muted, wing_hover, layout)
+            ctrl_w = vis_w - WIDTH
+            wings = Image.new("RGBA", (vis_w, HEIGHT))
+            if layout == "right":
+                take = min(part_a.width, ctrl_w)
+                if take > 4:
+                    seg = part_a.crop((part_a.width - take, 0, part_a.width, HEIGHT))
+                    wings.paste(seg, (WIDTH, 0))
+            elif layout == "left":
+                take = min(part_a.width, ctrl_w)
+                if take > 4:
+                    seg = part_a.crop((0, 0, take, HEIGHT))
+                    wings.paste(seg, (0, 0))
+            else:
+                wing_len = part_a.width
+                half_wing = min(wing_len, ctrl_w // 2)
+                if half_wing > 4:
+                    shift = max(0, wing_len - half_wing)
+                    lw_part = part_a.crop((shift, 0, wing_len, HEIGHT))
+                    rw_part = part_b.crop((0, 0, wing_len - shift, HEIGHT))
+                    wings.paste(lw_part, (0, 0))
+                    wings.paste(rw_part, (vis_w - rw_part.width, 0))
+            clip = _slice_pill_image(_pill_clip_mask_1x(PILL_WIDTH), vis_w, wing_alpha)
+            wings.putalpha(ImageChops.darker(wings.getchannel("A"), clip))
+            frame.alpha_composite(wings, (pill_left, 0))
 
-    icon_x = mid - WIDTH // 2
     blink_q = max(0, min(10, round(float(blink) * 10)))
     implode_u = max(0.0, min(1.0, float(implode)))
     if implode_u > 0.0:
@@ -985,7 +1030,15 @@ class Overlay:
         self._implode_dur = 0.45
         self.width = EXPANDED_WIDTH
         self.vis_width = WIDTH
+        self.mascot_x = 0
+        self.layout = "center"
         self.left = 0
+        self.top = 8
+        self._drag_origin = None
+        self._dragging = False
+        self._drag_moved = False
+        self._last_frame_img = None
+        self._last_cap_card = None
         self.hover_btn = None
         self._leave_until = 0.0
         self._last_tick = time.monotonic()
@@ -1004,9 +1057,9 @@ class Overlay:
         root.overrideredirect(True)
         root.attributes("-topmost", True)
         root.configure(cursor="hand2")
-        self.left = (root.winfo_screenwidth() - EXPANDED_WIDTH) // 2
-        root.geometry(f"{EXPANDED_WIDTH}x{HEIGHT}+{self.left}+8")
-        # Dedicated click-through caption popup right below mascot
+        self._set_mascot_pos((self._screen_size()[0] - WIDTH) // 2, 8)
+        root.geometry(f"{EXPANDED_WIDTH}x{HEIGHT}+{self.left}+{self.top}")
+        # Dedicated click-through caption popup right below mascot (flips above near bottom edge)
         self._init_caption_window()
         # Pre-warm caches before first hover so initial open, bounce & blinks have zero stutter
         _pill_backdrop_1x(PILL_WIDTH, 1.0)
@@ -1022,17 +1075,74 @@ class Overlay:
             _halo_faded_1x("#040406", False, fq)
             _halo_faded_1x("#ffffff", True, fq)
         for st in ("", "Listening"):
-            _wings_1x(st, self.live, self.muted, self.mic_muted, None)
+            _wings_1x(st, self.live, self.muted, self.mic_muted, None, "center")
         for hx, act in (("#040406", False), ("#d0d4dc", False), ("#ffffff", True)):
             _halo_premul(hx, act, False)
             _halo_premul(hx, act, True)
         self.hwnd = layered_window.enable(root)
         self.caption_hwnd = layered_window.enable(self.caption_win, click_through=True)
         self.draw("")
-        layered_window.present(self.caption_hwnd, self._blank_1x1, self.left + EXPANDED_WIDTH // 2, CAPTION_TOP)
-        root.bind("<Button-1>", self.click)
+        cap_bx, cap_by = self._caption_pos(1, 1, alpha=1.0)
+        layered_window.present(self.caption_hwnd, self._blank_1x1, cap_bx, cap_by)
+        root.bind("<Button-1>", self._on_press)
+        root.bind("<B1-Motion>", self._on_drag)
+        root.bind("<ButtonRelease-1>", self._on_release)
         root.bind("<Button-3>", lambda _: self.quit())
         root.protocol("WM_DELETE_WINDOW", self.quit)
+
+    def _screen_size(self) -> tuple[int, int]:
+        return max(EXPANDED_WIDTH, int(self.root.winfo_screenwidth())), max(HEIGHT, int(self.root.winfo_screenheight()))
+
+    def _clamp_mascot_pos(self, mascot_x: int, top: int) -> tuple[int, int]:
+        """Clamp mascot box inside visible screen bounds while staying clear of the (0, 0) failsafe corner."""
+        sw, sh = self._screen_size()
+        min_mx = 8
+        max_mx = max(min_mx, sw - WIDTH - 8)
+        min_top = 8
+        max_top = max(min_top, sh - HEIGHT - 8)
+        return max(min_mx, min(max_mx, round(mascot_x))), max(min_top, min(max_top, round(top)))
+
+    def _choose_layout(self, mascot_x: int) -> str:
+        """Pick inward pill expansion direction near left/right screen edges, centered otherwise."""
+        sw, _ = self._screen_size()
+        margin = (PILL_WIDTH - WIDTH) // 2 + 4
+        if mascot_x < margin:
+            return "right"
+        if mascot_x > sw - WIDTH - margin:
+            return "left"
+        return "center"
+
+    def _set_mascot_pos(self, mascot_x: int, top: int) -> None:
+        """Update clamped mascot position, adaptive layout, and derived window origin self.left."""
+        mx, ty = self._clamp_mascot_pos(mascot_x, top)
+        layout = self._choose_layout(mx)
+        self.mascot_x = mx
+        self.top = ty
+        self.layout = layout
+        self.left = mx - _layout_coords(layout)["icon_x"]
+
+    def _visible_x_span(self) -> tuple[int, int]:
+        """Return screen (left_x, right_x) of the currently visible pill/mascot."""
+        if self.layout == "right":
+            return self.mascot_x, self.mascot_x + self.vis_width
+        if self.layout == "left":
+            return self.mascot_x + WIDTH - self.vis_width, self.mascot_x + WIDTH
+        cx = self.mascot_x + WIDTH // 2
+        return cx - self.vis_width // 2, cx + self.vis_width // 2
+
+    def _caption_pos(self, card_w: int, card_h: int, alpha: float | None = None) -> tuple[int, int]:
+        """Compute clamped caption top-left centered on the mascot, flipping above near the bottom taskbar."""
+        sw, sh = self._screen_size()
+        center_x = self.mascot_x + WIDTH // 2
+        cap_left = max(4, min(max(4, sw - card_w - 4), center_x - card_w // 2))
+        a = self._cap_alpha if alpha is None else alpha
+        slide = round((1.0 - a) * 5)
+        below_y = self.top + HEIGHT - 2
+        if below_y + card_h > sh - 48 and (self.top - card_h + 2) >= 4:
+            cap_y = self.top - card_h + 2 - slide
+        else:
+            cap_y = min(max(4, sh - card_h - 4), below_y) + slide
+        return cap_left, cap_y
 
     def _init_caption_window(self):
         """Create or recreate the click-through caption overlay window and native HWND."""
@@ -1047,7 +1157,8 @@ class Overlay:
         cap_win.overrideredirect(True)
         cap_win.attributes("-topmost", True)
         cap_win.protocol("WM_DELETE_WINDOW", lambda: None)
-        cap_win.geometry(f"1x1+{self.left + EXPANDED_WIDTH // 2}+{CAPTION_TOP}")
+        cap_bx, cap_by = self._caption_pos(1, 1, alpha=1.0)
+        cap_win.geometry(f"1x1+{cap_bx}+{cap_by}")
         self.caption_hwnd = layered_window.enable(cap_win, click_through=True)
         self._cap_last_draw = None
 
@@ -1079,27 +1190,24 @@ class Overlay:
             self.session.stop.set()
 
     def _hit_zone(self, lx, ly):
-        cx = lx - EXPANDED_WIDTH // 2
+        cfg = _layout_coords(self.layout)
         px = lx - PAD_X
-        if self.anim < 0.85:
-            return "cloud" if abs(cx) <= WIDTH // 2 and 0 <= ly <= HEIGHT else None
-        if (px - MIC_X)**2 + (ly - MIC_Y)**2 <= 22**2:
-            return "mic"
-        if (px - SPEAKER_X)**2 + (ly - SPEAKER_Y)**2 <= 22**2:
-            return "speaker"
-        if (px - CLOSE_X)**2 + (ly - CLOSE_Y)**2 <= 22**2 or px > 502:
-            return "close"
-        if abs(cx) <= WIDTH // 2:
+        if abs(lx - cfg["icon_cx"]) <= WIDTH // 2 and 0 <= ly <= HEIGHT:
             return "cloud"
-        lx1, ly1, lx2, ly2 = LIVE_RECT
+        if self.anim < 0.85:
+            return None
+        if (px - cfg["mic_x"])**2 + (ly - MIC_Y)**2 <= 22**2:
+            return "mic"
+        if (px - cfg["speaker_x"])**2 + (ly - SPEAKER_Y)**2 <= 22**2:
+            return "speaker"
+        if (px - cfg["close_x"])**2 + (ly - CLOSE_Y)**2 <= 22**2:
+            return "close"
+        lx1, ly1, lx2, ly2 = cfg["live_rect"]
         if (lx1 - 2) <= px <= (lx2 + 2) and (ly1 - 3) <= ly <= (ly2 + 3):
             return "live"
         return None
 
-    def click(self, event):
-        if self.closing:
-            return
-        zone = self._hit_zone(event.x, event.y)
+    def _activate_zone(self, zone):
         if zone == "mic":
             self.mic_muted = not self.mic_muted
             if self.session and hasattr(self.session, "set_mic_muted"):
@@ -1127,6 +1235,96 @@ class Overlay:
                 else:
                     self.session.share.clear()
 
+    def click(self, event):
+        if self.closing:
+            return
+        lx = event.x_root - self.left if getattr(event, "x_root", None) is not None else event.x
+        ly = event.y_root - self.top if getattr(event, "y_root", None) is not None else event.y
+        zone = self._hit_zone(lx, ly)
+        if zone:
+            self._activate_zone(zone)
+
+    def _sync_window_pos(self, redraw: bool = False):
+        """Sync Tk geometry plus main and caption layered windows to current (mascot_x, top, layout)."""
+        try:
+            self.root.geometry(f"+{self.left}+{self.top}")
+        except Exception:
+            pass
+        if redraw:
+            state = ""
+            if self.session:
+                state = "Stopping" if self.session.stop.is_set() else self.session.state
+            self.draw(state, blink=0.0)
+            self.last_frame = None
+        elif self._last_frame_img is not None:
+            try:
+                layered_window.present(self.hwnd, self._last_frame_img, self.left, self.top)
+            except Exception:
+                pass
+        if self._last_cap_card is not None and self._cap_alpha > 0.01 and self._cap_text and layered_window.is_valid(self.caption_hwnd):
+            try:
+                cap_left, cap_y = self._caption_pos(self._last_cap_card.width, self._last_cap_card.height)
+                layered_window.present(self.caption_hwnd, self._last_cap_card, cap_left, cap_y)
+            except Exception:
+                pass
+
+    def _on_press(self, event):
+        if self.closing:
+            return
+        lx = event.x_root - self.left
+        ly = event.y_root - self.top
+        zone = self._hit_zone(lx, ly)
+        in_pill = self.anim >= 0.85 and PAD_X <= lx <= PAD_X + PILL_WIDTH and abs(ly - PILL_CY) <= 28
+        if zone is None and not in_pill:
+            self._drag_origin = None
+            self._dragging = False
+            self._drag_moved = False
+            return
+        self._drag_origin = (event.x_root, event.y_root, self.mascot_x, self.top, lx, ly)
+        self._dragging = True
+        self._drag_moved = False
+
+    def _on_drag(self, event):
+        if not self._dragging or self._drag_origin is None or self.closing:
+            return
+        sx, sy, s_mx, s_top, _, _ = self._drag_origin
+        dx = event.x_root - sx
+        dy = event.y_root - sy
+        if not self._drag_moved:
+            if dx * dx + dy * dy < 25:
+                return
+            self._drag_moved = True
+            self.hover_btn = None
+            self.expanded = False
+            self._in_bar_prev = False
+            try:
+                self.root.configure(cursor="fleur")
+            except Exception:
+                pass
+        old_layout = self.layout
+        old_mx, old_top = self.mascot_x, self.top
+        self._set_mascot_pos(s_mx + dx, s_top + dy)
+        if self.mascot_x != old_mx or self.top != old_top or self.layout != old_layout:
+            self._sync_window_pos(redraw=(self.layout != old_layout))
+
+    def _on_release(self, event):
+        was_moved = self._drag_moved
+        origin = self._drag_origin
+        self._dragging = False
+        self._drag_moved = False
+        self._drag_origin = None
+        try:
+            self.root.configure(cursor="hand2")
+        except Exception:
+            pass
+        if self.closing or was_moved or origin is None:
+            return
+        lx = event.x_root - self.left
+        ly = event.y_root - self.top
+        zone = self._hit_zone(lx, ly) or self._hit_zone(origin[4], origin[5])
+        if zone:
+            self._activate_zone(zone)
+
     def draw(self, state, blink=0.0, implode=0.0):
         ease = max(0.0, min(1.08, self.anim))
         self.vis_width = round(WIDTH + (PILL_WIDTH - WIDTH) * min(1.0, ease))
@@ -1134,9 +1332,10 @@ class Overlay:
             self.vis_width += 1
         frame = render_frame(
             EXPANDED_WIDTH, state, self.live, self.muted, self.mic_muted,
-            self.hover_btn, progress=ease, bounce_y=self._bounce_y, blink=blink, implode=implode,
+            self.hover_btn, progress=ease, bounce_y=self._bounce_y, blink=blink, implode=implode, layout=self.layout,
         )
-        layered_window.present(self.hwnd, frame, self.left, 8)
+        self._last_frame_img = frame
+        layered_window.present(self.hwnd, frame, self.left, self.top)
 
     def tick(self):
         now = time.monotonic()
@@ -1154,9 +1353,10 @@ class Overlay:
         implode_u = min(1.0, (now - self._implode_start) / self._implode_dur) if imploding else 0.0
         implode_done = (not imploding) or (implode_u >= 1.0)
         if self.closing and not self.worker and implode_done:
-            layered_window.present(self.hwnd, self._blank_1x1, self.left, 8)
+            layered_window.present(self.hwnd, self._blank_1x1, self.left, self.top)
             if layered_window.is_valid(self.caption_hwnd):
-                layered_window.present(self.caption_hwnd, self._blank_1x1, self.left + EXPANDED_WIDTH // 2, CAPTION_TOP)
+                cap_bx, cap_by = self._caption_pos(1, 1, alpha=1.0)
+                layered_window.present(self.caption_hwnd, self._blank_1x1, cap_bx, cap_by)
             self.root.destroy()
             return
 
@@ -1164,16 +1364,16 @@ class Overlay:
         self._last_tick = now
 
         x, y = self.root.winfo_pointerxy()
-        center_x = self.left + EXPANDED_WIDTH // 2
-        in_bar = abs(x - center_x) <= self.vis_width // 2 and 6 <= y <= 10 + HEIGHT
-        if in_bar:
+        vis_l, vis_r = self._visible_x_span()
+        in_hit = (not self._drag_moved) and (vis_l <= x <= vis_r) and ((self.top - 2) <= y <= (self.top + HEIGHT + 2))
+        if in_hit:
             self._leave_until = now + 0.14
             target_expanded = True
         else:
-            target_expanded = now < self._leave_until
+            target_expanded = (not self._drag_moved) and (now < self._leave_until)
 
-        hover_enter = in_bar and not self._in_bar_prev and not self.expanded
-        self._in_bar_prev = in_bar
+        hover_enter = in_hit and not self._in_bar_prev and not self.expanded
+        self._in_bar_prev = in_hit
         self.expanded = target_expanded
 
         if hover_enter:
@@ -1192,11 +1392,11 @@ class Overlay:
                 self._bounce_y = 0.0
                 self._bounce_v = 0.0
 
-        # Smooth monotonic capsule open & close (no left/right overshoot on controls; mascot bounces independently)
+        # Smooth monotonic capsule open & close (collapses briskly during active drag so mascot sits neatly in corners)
         target = 1.0 if self.expanded else 0.0
         self._anim_v = 0.0
         if self.anim != target:
-            rate = 15.0 if self.expanded else 13.5
+            rate = 26.0 if self._drag_moved else (15.0 if self.expanded else 13.5)
             self.anim += (target - self.anim) * (1.0 - math.exp(-rate * dt))
             if abs(target - self.anim) < 0.003:
                 self.anim = target
@@ -1233,13 +1433,13 @@ class Overlay:
                 self.last_frame = frame_key
         else:
             blink_q = max(0, min(10, round(blink_val * 10)))
-            raw_hover = self._hit_zone(x - self.left, y - 8) if self.anim >= 0.85 else None
+            raw_hover = None if self._drag_moved else (self._hit_zone(x - self.left, y - self.top) if self.anim >= 0.85 else None)
             self.hover_btn = raw_hover if raw_hover in ("mic", "speaker", "live", "close") else None
             state = ""
             if self.session:
                 state = "Stopping" if self.session.stop.is_set() else self.session.state
 
-            frame_key = (state, self.live, round(self.anim, 3), round(self._bounce_y, 2), blink_q, self.muted, self.mic_muted, self.hover_btn)
+            frame_key = (state, self.live, self.layout, round(self.anim, 3), round(self._bounce_y, 2), blink_q, self.muted, self.mic_muted, self.hover_btn)
             if frame_key != self.last_frame:
                 self.draw(state, blink=blink_val)
                 self.last_frame = frame_key
@@ -1289,7 +1489,7 @@ class Overlay:
                     self._cap_total_px = 0.0
 
         reveal_key = round(self._cap_reveal_px) if self._cap_reveal_px < self._cap_total_px else -1
-        cap_key = (self._cap_text, round(self._cap_alpha, 2), reveal_key)
+        cap_key = (self._cap_text, round(self._cap_alpha, 2), reveal_key, self.left, self.top)
         if cap_key != self._cap_last_draw:
             if not self.closing and not layered_window.is_valid(self.caption_hwnd):
                 try:
@@ -1298,14 +1498,16 @@ class Overlay:
                     pass
             try:
                 if self._cap_alpha <= 0.01 or not self._cap_text:
-                    layered_window.present(self.caption_hwnd, self._blank_1x1, center_x, CAPTION_TOP)
+                    self._last_cap_card = None
+                    cap_bx, cap_by = self._caption_pos(1, 1, alpha=1.0)
+                    layered_window.present(self.caption_hwnd, self._blank_1x1, cap_bx, cap_by)
                 else:
                     card = render_caption(self._cap_text, reveal_px=self._cap_reveal_px)
                     if self._cap_alpha < 0.99:
                         card = card.copy()
                         card.putalpha(card.getchannel("A").point(lambda p: round(p * self._cap_alpha)))
-                    cap_left = center_x - card.width // 2
-                    cap_y = CAPTION_TOP + round((1.0 - self._cap_alpha) * 5)
+                    self._last_cap_card = card
+                    cap_left, cap_y = self._caption_pos(card.width, card.height)
                     layered_window.present(self.caption_hwnd, card, cap_left, cap_y)
                 self._cap_last_draw = cap_key
             except OSError as exc:
