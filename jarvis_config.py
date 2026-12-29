@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import pathlib
 import sys
@@ -124,6 +125,243 @@ def apply_env_defaults() -> None:
         for k, v in read_env_file(env_path).items():
             if k not in os.environ and v and v != PLACEHOLDER_KEY:
                 os.environ[k] = v
+
+
+VOICE_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("Aoede", "Warm & clear (default)"),
+    ("Puck", "Upbeat & energetic"),
+    ("Charon", "Deep & steady"),
+    ("Kore", "Crisp & balanced"),
+    ("Fenrir", "Strong & expressive"),
+    ("Leda", "Calm & gentle"),
+    ("Orus", "Focused & firm"),
+    ("Zephyr", "Bright & conversational"),
+)
+
+ACCENT_PRESETS: dict[str, dict] = {
+    "ultramarine": {
+        "label": "Ultramarine",
+        "swatch": (59, 130, 246),
+        "accent": (37, 99, 235, 255),
+        "accent_hover": (29, 78, 216, 255),
+        "accent_soft": (22, 36, 66, 255),
+        "accent_border": (54, 98, 188, 255),
+        "accent_bright": (108, 166, 255),
+        "sb_hover": (96, 138, 224, 255),
+        "wing_top": (54, 82, 148, 255),
+        "wing_top_idle": (38, 60, 114, 255),
+        "wing_bot": (28, 44, 84, 255),
+        "wing_bot_idle": (22, 34, 66, 255),
+        "wing_rim": (132, 178, 255),
+    },
+    "emerald": {
+        "label": "Emerald",
+        "swatch": (16, 185, 129),
+        "accent": (5, 150, 105, 255),
+        "accent_hover": (4, 120, 87, 255),
+        "accent_soft": (14, 46, 38, 255),
+        "accent_border": (38, 140, 106, 255),
+        "accent_bright": (82, 224, 174),
+        "sb_hover": (68, 190, 148, 255),
+        "wing_top": (24, 112, 84, 255),
+        "wing_top_idle": (18, 84, 64, 255),
+        "wing_bot": (14, 62, 48, 255),
+        "wing_bot_idle": (10, 46, 36, 255),
+        "wing_rim": (96, 226, 180),
+    },
+    "violet": {
+        "label": "Violet",
+        "swatch": (139, 92, 246),
+        "accent": (124, 58, 237, 255),
+        "accent_hover": (109, 40, 217, 255),
+        "accent_soft": (38, 24, 68, 255),
+        "accent_border": (110, 74, 196, 255),
+        "accent_bright": (176, 140, 255),
+        "sb_hover": (148, 114, 228, 255),
+        "wing_top": (92, 54, 156, 255),
+        "wing_top_idle": (68, 40, 118, 255),
+        "wing_bot": (48, 28, 86, 255),
+        "wing_bot_idle": (36, 22, 64, 255),
+        "wing_rim": (182, 146, 255),
+    },
+    "cyan": {
+        "label": "Cyan",
+        "swatch": (6, 182, 212),
+        "accent": (8, 145, 178, 255),
+        "accent_hover": (14, 116, 144, 255),
+        "accent_soft": (14, 44, 56, 255),
+        "accent_border": (38, 138, 166, 255),
+        "accent_bright": (92, 214, 238),
+        "sb_hover": (74, 184, 210, 255),
+        "wing_top": (22, 108, 136, 255),
+        "wing_top_idle": (18, 80, 102, 255),
+        "wing_bot": (14, 60, 78, 255),
+        "wing_bot_idle": (10, 44, 58, 255),
+        "wing_rim": (108, 222, 244),
+    },
+    "amber": {
+        "label": "Amber",
+        "swatch": (245, 158, 11),
+        "accent": (217, 119, 6, 255),
+        "accent_hover": (180, 83, 9, 255),
+        "accent_soft": (58, 38, 14, 255),
+        "accent_border": (176, 114, 34, 255),
+        "accent_bright": (252, 196, 84),
+        "sb_hover": (220, 158, 62, 255),
+        "wing_top": (148, 92, 24, 255),
+        "wing_top_idle": (110, 68, 18, 255),
+        "wing_bot": (84, 52, 14, 255),
+        "wing_bot_idle": (62, 38, 10, 255),
+        "wing_rim": (252, 204, 110),
+    },
+    "crimson": {
+        "label": "Crimson",
+        "swatch": (244, 63, 94),
+        "accent": (225, 29, 72, 255),
+        "accent_hover": (190, 18, 60, 255),
+        "accent_soft": (62, 20, 32, 255),
+        "accent_border": (182, 54, 82, 255),
+        "accent_bright": (255, 126, 148),
+        "sb_hover": (224, 92, 118, 255),
+        "wing_top": (146, 36, 62, 255),
+        "wing_top_idle": (108, 26, 46, 255),
+        "wing_bot": (82, 20, 36, 255),
+        "wing_bot_idle": (60, 14, 26, 255),
+        "wing_rim": (255, 134, 158),
+    },
+}
+
+SETTINGS_DEFAULTS: dict[str, object] = {
+    "voice": "Aoede",
+    "fps": 0.5,
+    "spoken_speed": 1.0,
+    "accent": "ultramarine",
+    "start_replies": False,
+    "start_mic_muted": False,
+    "start_live_screen": True,
+    "custom_live_prompt": "",
+}
+
+_VOICE_LOOKUP = {name.lower(): name for name, _ in VOICE_OPTIONS}
+
+
+def get_settings_path() -> pathlib.Path:
+    """Return the persistent user settings JSON path (%APPDATA%\\Jarvis-Beta\\settings.json)."""
+    return get_user_config_dir() / "settings.json"
+
+
+def _normalize_voice_name(raw_voice: object, fallback: str = "Aoede") -> str:
+    txt = str(raw_voice or "").strip()
+    if not txt:
+        return fallback
+    return _VOICE_LOOKUP.get(txt.lower(), txt)
+
+
+def sanitize_ui_settings(raw: dict | None, base: dict | None = None) -> dict[str, object]:
+    """Validate and clamp persistent Mascot Settings fields."""
+    merged: dict[str, object] = dict(base if base is not None else SETTINGS_DEFAULTS)
+    if isinstance(raw, dict):
+        merged.update(raw)
+
+    voice = _normalize_voice_name(merged.get("voice"), fallback="Aoede")
+    try:
+        fps = round(max(0.1, min(2.0, float(merged.get("fps", 0.5)))), 2)
+    except (TypeError, ValueError):
+        fps = 0.5
+    try:
+        spoken_speed = round(max(0.75, min(1.50, float(merged.get("spoken_speed", 1.0)))), 2)
+    except (TypeError, ValueError):
+        spoken_speed = 1.0
+    accent = str(merged.get("accent") or "ultramarine").strip().lower()
+    if accent not in ACCENT_PRESETS:
+        accent = "ultramarine"
+
+    custom_prompt = str(merged.get("custom_live_prompt") or "").replace("\r\n", "\n").strip()
+    if len(custom_prompt) > 4000:
+        custom_prompt = custom_prompt[:4000].rstrip()
+
+    return {
+        "voice": voice,
+        "fps": fps,
+        "spoken_speed": spoken_speed,
+        "accent": accent,
+        "start_replies": bool(merged.get("start_replies", False)),
+        "start_mic_muted": bool(merged.get("start_mic_muted", False)),
+        "start_live_screen": bool(merged.get("start_live_screen", True)),
+        "custom_live_prompt": custom_prompt,
+    }
+
+
+def load_ui_settings(settings_path: pathlib.Path | None = None) -> dict[str, object]:
+    """Load Mascot Settings from disk, seeding voice from GEMINI_LIVE_VOICE when unset."""
+    apply_env_defaults()
+    env_voice = _normalize_voice_name(os.getenv("GEMINI_LIVE_VOICE", "Aoede"), fallback="Aoede")
+    base = dict(SETTINGS_DEFAULTS)
+    base["voice"] = env_voice
+
+    dest = settings_path or get_settings_path()
+    raw: dict | None = None
+    if dest.exists():
+        try:
+            loaded = json.loads(dest.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                raw = loaded
+        except (OSError, ValueError):
+            raw = None
+    return sanitize_ui_settings(raw, base=base)
+
+
+def _write_settings_atomic(cfg: dict[str, object], dest: pathlib.Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, dest)
+
+
+def save_ui_settings(patch: dict[str, object], settings_path: pathlib.Path | None = None) -> dict[str, object]:
+    """Merge patch into persistent Mascot Settings, write atomically, and sync GEMINI_LIVE_VOICE."""
+    dest = settings_path or get_settings_path()
+    current = load_ui_settings(settings_path=dest)
+    updated = sanitize_ui_settings(patch, base=current)
+    _write_settings_atomic(updated, dest)
+    os.environ["GEMINI_LIVE_VOICE"] = str(updated["voice"])
+    return updated
+
+
+def reset_ui_settings(settings_path: pathlib.Path | None = None) -> dict[str, object]:
+    """Restore Mascot Settings to factory defaults and persist."""
+    dest = settings_path or get_settings_path()
+    clean = sanitize_ui_settings({}, base=SETTINGS_DEFAULTS)
+    _write_settings_atomic(clean, dest)
+    os.environ["GEMINI_LIVE_VOICE"] = str(clean["voice"])
+    return clean
+
+
+def apply_startup_settings(args, argv: list[str] | None = None, settings_path: pathlib.Path | None = None) -> dict[str, object]:
+    """Apply saved Mascot Settings onto parsed startup args without overriding explicit CLI flags."""
+    cfg = load_ui_settings(settings_path=settings_path)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+
+    has_fps = any(tok == "--fps" or tok.startswith("--fps=") for tok in raw_argv)
+    has_replies = "--replies" in raw_argv
+    has_live_flag = ("--live-screen" in raw_argv) or ("--no-live-screen" in raw_argv)
+
+    if not has_fps:
+        args.fps = float(cfg["fps"])
+    else:
+        args.fps = round(max(0.1, min(2.0, float(getattr(args, "fps", cfg["fps"])))), 2)
+    if not has_replies:
+        args.replies = bool(cfg["start_replies"])
+    if not has_live_flag:
+        args.live_screen = bool(cfg["start_live_screen"])
+
+    args.mic_muted = bool(cfg["start_mic_muted"])
+    args.voice = str(cfg["voice"])
+    args.spoken_speed = float(cfg["spoken_speed"])
+    args.accent = str(cfg["accent"])
+    args.custom_live_prompt = str(cfg["custom_live_prompt"])
+    os.environ["GEMINI_LIVE_VOICE"] = args.voice
+    return cfg
 
 
 def load_gemini_keys(inline_key: str = "") -> list[str]:

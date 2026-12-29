@@ -40,6 +40,7 @@ import websockets
 from PIL import Image, ImageGrab
 
 import jarvis_config
+import disk_assistant
 
 jarvis_config.apply_env_defaults()
 
@@ -416,7 +417,7 @@ TOOLS = [
                         },
                         "then_type": {
                             "type": "STRING",
-                            "description": "'auto_reply' (WhatsApp contextual AI reply), 'open_app', 'close_window', 'manage_tabs', 'click_ui', 'type_text', 'hotkey', 'notify_ai' (alert Jarvis to speak/act), or 'agent_task' (multi-step/complex actions executed by Jarvis when triggered).",
+                            "description": "'auto_reply' (WhatsApp contextual AI reply — also automatically locates & sends files on disk if asked), 'auto_send_file' (find asked file on disk and send directly on WhatsApp), 'open_app', 'close_window', 'manage_tabs', 'click_ui', 'type_text', 'hotkey', 'notify_ai' (alert Jarvis to speak/act), or 'agent_task' (multi-step/complex actions executed by Jarvis when triggered).",
                         },
                         "then_instruction": {
                             "type": "STRING",
@@ -455,6 +456,64 @@ TOOLS = [
                 },
             },
             {
+                "name": "find_disk_files",
+                "description": (
+                    "Quickly search real user files across Windows folders (Downloads, Documents, Desktop, Pictures, Videos, Music, OneDrive) "
+                    "by filename/keywords, file_type ('pdf', 'image', 'doc', 'ppt', 'excel', 'archive', 'video', 'audio', 'code'), "
+                    "time_filter ('today', 'yesterday', 'recent', 'week', 'month'), or folder hint. "
+                    "Set open_first=true when the user says 'Open the PDF I downloaded today' or 'Find my resume file and open it'."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Filename or keywords (e.g. 'resume', 'agentic trading', 'main.java', or leave empty when filtering purely by file_type/time_filter)."},
+                        "file_type": {"type": "STRING", "description": "Optional extension or category: 'pdf', 'image', 'doc', 'ppt', 'excel', 'archive', 'video', 'audio', 'code', etc."},
+                        "time_filter": {"type": "STRING", "description": "Optional recency filter: 'today', 'yesterday', 'recent', 'week', 'month'."},
+                        "folder": {"type": "STRING", "description": "Optional folder hint: 'downloads', 'desktop', 'documents', 'pictures', 'videos', 'music', or explicit path."},
+                        "open_first": {"type": "BOOLEAN", "description": "True to immediately open the clear matching file (if unambiguous)."},
+                        "limit": {"type": "NUMBER", "description": "Maximum results to return (default 8)."},
+                    },
+                },
+            },
+            {
+                "name": "organize_downloads",
+                "description": (
+                    "Safe, confirmation-gated Downloads folder organizer (PDFs/, Images/, Archives/, Documents/, Videos/, Audio/, Installers/). "
+                    "ALWAYS call with action='preview' FIRST and tell the user what will be moved; ONLY call action='apply' with confirm=true AFTER the user explicitly confirms."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "'preview' (dry-run scan — default), 'apply' (move files after confirmation), or 'undo' (restore last batch)."},
+                        "confirm": {"type": "BOOLEAN", "description": "Must be true when action='apply' after user confirms."},
+                        "categories": {
+                            "type": "ARRAY",
+                            "items": {"type": "STRING"},
+                            "description": "Optional subset of folder names, e.g. ['PDFs', 'Images', 'Archives'].",
+                        },
+                    },
+                },
+            },
+            {
+                "name": "send_file_whatsapp",
+                "description": (
+                    "Ultra-fast zero-lag tool to find a file on disk and send it directly in WhatsApp (switches/focuses contact if specified, "
+                    "attaches via clipboard/dialog directly, and clicks Send in one step without browsing folders)."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "file_query": {"type": "STRING", "description": "Filename or keywords (e.g. 'resume', 'agentic trading pdf', 'main.java')."},
+                        "contact": {"type": "STRING", "description": "Optional WhatsApp contact/chat name (omit if already in the target chat)."},
+                        "caption": {"type": "STRING", "description": "Optional short caption/message sent with the file."},
+                        "file_type": {"type": "STRING", "description": "Optional file type ('pdf', 'image', 'doc', 'ppt', etc.)."},
+                        "time_filter": {"type": "STRING", "description": "Optional time filter ('today', 'yesterday', 'recent', 'week')."},
+                        "folder": {"type": "STRING", "description": "Optional folder hint ('downloads', 'desktop', 'documents')."},
+                    },
+                    "required": ["file_query"],
+                },
+            },
+            {
                 "name": "quit_jarvis",
                 "description": (
                     "Terminate and close Jarvis completely when the user asks you to quit, exit, shut down, or terminate yourself."
@@ -484,7 +543,8 @@ SYSTEM_INSTRUCTION = (
     "6. STOP IMMEDIATELY: If the user interrupts or says stop/cancel/wait ('stop', 'stop doing it', 'stop everything', 'cancel', 'wait'), stop ALL remaining actions immediately, drop the entire queue, and NEVER run another step unless asked again. If the user asks you to quit, exit, shut down, or terminate yourself ('terminate yourself', 'quit jarvis', 'close yourself'), call `quit_jarvis` immediately (do NOT use `close_window` on Jarvis).\n"
     "7. MESSAGE DICTATION & TENGLISH: When typing messages into WhatsApp or any chat, type the user's words verbatim (do NOT paraphrase). NEVER type the user's meta-instruction verbatim as a message (e.g. 'reply to him', 'tell him what I said', 'ippudu ... nenu cheppindi cheppu', 'send a relevant reply') — send the actual intended message, or ask once what to say if none was given. If the user speaks Telugu, transliterate it into English/Roman letters (Tenglish, e.g. 'Baane extralu chesthunnav') by default, unless they explicitly ask for Telugu script.\n"
     "8. SEARCH, CHAT & ITEM NAVIGATION (ALL APPS): Works across WhatsApp Web, LinkedIn Messaging, Instagram DMs, Telegram, Discord, Slack, Teams, Gmail, Spotify, File Explorer, and any app/site with a list or search bar. On WhatsApp Web, left-rail buttons are `'Chats'`, `'Status'`/`'Updates'`, `'Calls'`, `'Channels'`, `'Meta AI'`. Distinguish OPEN/GO TO vs SEARCH-ONLY carefully: (a) When asked to OPEN, GO TO, SWITCH TO, PLAY, or MESSAGE a specific chat, contact, channel, song, folder, or item (`'Go to Shashank chat'`, `'Open Vinay chat'`, `'Go to Pardha Kalyan chat'`, `'Message ...'`; for `'my number'`/`'myself'` in chat apps, target `'You'`): ONLY if that exact item/chat is ALREADY clearly visible on screen in the list, click it directly (`click_ui_element(name=name)`). Otherwise (whenever it is NOT clearly visible on screen, or an earlier search/filter or another chat is open), ALWAYS click that app/page's search input box FIRST (`'Search or start a new chat'` on WhatsApp, `'Search messages'`/`'Search'` on other apps — NEVER click `'Chats'`, `'New chat'`, `'End icon button'`, `'✕'`, or the browser `'Address and search bar'`): clicking the search input automatically clears any previous search query and focuses it cleanly. Then call `type_text` ONCE (`press_enter=False` for live-filtering chat/sidebar search boxes like WhatsApp, LinkedIn Messaging, Instagram DMs, Slack, Teams; `press_enter=True` where results require submitting), inspect the returned screenshot in the NEXT step of this same turn, and IMMEDIATELY play/open the matching result in this same turn (on Spotify/media apps: if the requested song is ALREADY visible on screen, click `'Play <title>'` directly without re-searching; after searching, always play the Top Result / first matching song `matching_play_buttons[0]` via `'Play <title>'` `Button` or track row rather than plain song-title `Hyperlink` text with `index=1`; on chats/folders/lists, click the exact matching result row `click_ui_element(name=name)` — NEVER click a completely different person's name like `'Akshay'` when the user asked for `'Akash'`; if the requested name is not in results, tell the user it was not found). Only click `'Type a message'`/`'Write a message'` ONCE to focus the compose box AFTER the target chat is open; once that chat's compose box has been focused and used for a reply, it stays focused—call `type_text(..., press_enter=True)` directly for follow-up replies in the same open chat instead of re-clicking `'Type a message'` every time (only click `'Type a message'` again if switching chats or if `type_text` reports `input_not_focused`). (b) When ONLY asked to SEARCH or FIND (`'Search for Vinay'`, `'Find ...'` without asking to open/play/message): click the search bar (auto-clearing old text), call `type_text` once, and STOP there with the results visible WITHOUT clicking or opening any item/chat (do NOT click `'End icon button'` or `'Search'` again).\n"
-    "9. AUTONOMOUS CONDITIONAL MONITORING ('if X happens, do Y' / 'when I open X, do Y'): NEVER execute the THEN-action immediately when the user states a conditional rule ('if I open Deadpool video, open WhatsApp', 'when he sends any message, reply', 'whenever Skip Ad appears, click it', 'as soon as Notepad closes, tell me') — ALWAYS call `manage_monitors(action='start', ...)` FIRST and wait for the trigger! Choose the right `watch_type`: `window_title` whenever watching whether a video, page, tab, or app opens/closes/switches (`'if I open Deadpool video'` -> `watch_type='window_title'`, NOT `ui_element` on a homepage thumbnail; `'when Notepad closes'` -> `watch_type='window_title'`, `negate=True`); `whatsapp_chat` + `then_type='auto_reply'` + `once=False` for WhatsApp replies (ALWAYS omit `reply_text` and pass only `then_instruction` so Jarvis reads every message and replies uniquely; optional `condition` filters specific trigger words); `ui_element` for buttons/controls (`'Skip Ad'`, `'Book Now'`); `screen_text` for visible or OCR text (`'Download complete'`, `'Sold Out'`); `screen_visual` for complex visual/semantic conditions (`'two people start fighting'`, `'red error popup appears'`, `'video finishes'`); `screen_change` for any visual/title change. Pass `reply_text` as ONLY the clean target name for `open_app`/`close_window`/`click_ui`/`hotkey` (e.g. `reply_text='whatsapp'`, NOT `'open WhatsApp'`), and use `then_type='agent_task'` (or `'notify_ai'`) for multi-step/compound actions ('open WhatsApp and tell Shashank hi', 'pause video and open Notepad'). Use `manage_monitors(action='list'/'stop'/'stop_all')` when asked what is monitored or to stop monitoring.\n"
+    "9. AUTONOMOUS CONDITIONAL MONITORING ('if X happens, do Y' / 'when I open X, do Y'): NEVER execute the THEN-action immediately when the user states a conditional rule ('if I open Deadpool video, open WhatsApp', 'when he sends any message, reply', 'whenever Skip Ad appears, click it', 'as soon as Notepad closes, tell me', 'if anyone asks for a file in WhatsApp, access my disk and send it') — ALWAYS call `manage_monitors(action='start', ...)` FIRST and wait for the trigger! Choose the right `watch_type`: `window_title` whenever watching whether a video, page, tab, or app opens/closes/switches (`'if I open Deadpool video'` -> `watch_type='window_title'`, NOT `ui_element` on a homepage thumbnail; `'when Notepad closes'` -> `watch_type='window_title'`, `negate=True`); `whatsapp_chat` + `then_type='auto_reply'` (or `'auto_send_file'`) + `once=False` for WhatsApp replies & automatic disk-file sharing (ALWAYS omit `reply_text` and pass only `then_instruction` so Jarvis reads every message, replies uniquely, OR finds & sends any requested disk file immediately; optional `target` filters a friend, or omit `target` to watch active/unread WhatsApp chats; optional `condition` filters specific trigger words); `ui_element` for buttons/controls (`'Skip Ad'`, `'Book Now'`); `screen_text` for visible or OCR text (`'Download complete'`, `'Sold Out'`); `screen_visual` for complex visual/semantic conditions (`'two people start fighting'`, `'red error popup appears'`, `'video finishes'`); `screen_change` for any visual/title change. Pass `reply_text` as ONLY the clean target name for `open_app`/`close_window`/`click_ui`/`hotkey` (e.g. `reply_text='whatsapp'`, NOT `'open WhatsApp'`), and use `then_type='agent_task'` (or `'notify_ai'`) for multi-step/compound actions ('open WhatsApp and tell Shashank hi', 'pause video and open Notepad'). Use `manage_monitors(action='list'/'stop'/'stop_all')` when asked what is monitored or to stop monitoring.\n"
+    "10. QUICK DISK FILES, CONFIRMATION-GATED DOWNLOADS CLEANUP & FAST WHATSAPP FILE SEND: For requests like 'Open the PDF I downloaded today' or 'Find my resume file and open it', call `find_disk_files(...)` immediately (`open_first=true` when asked to open). For 'Clean up/organize Downloads', ALWAYS call `organize_downloads(action='preview')` FIRST, report exact folder counts, and wait for user confirmation before calling `organize_downloads(action='apply', confirm=True)`. When asked to send a local file to someone on WhatsApp right now ('Send my resume PDF to Shashank on WhatsApp'), call `send_file_whatsapp(...)` directly instead of manually browsing folders!\n"
     "Never guess or fabricate anything you cannot clearly see or read."
 )
 
@@ -6744,9 +6804,13 @@ def _extract_whatsapp_incoming_delta(
             continue
 
         if cx < int(sw * 0.44) and cy >= int(sh * 0.13) and ctype in ("ListItemControl", "DataItemControl", "ButtonControl"):
+            match_tgt = (target_norm in low) if target_norm else (
+                cx >= int(sw * 0.055)
+                and len(s) >= 6
+                and not low.startswith(("unread", "chats", "updates", "status", "calls", "communities", "channels", "archived"))
+            )
             if (
-                target_norm
-                and target_norm in low
+                match_tgt
                 and ("unread message" in low or "unread" in low)
                 and sidebar_unread is None
             ):
@@ -7039,6 +7103,397 @@ def _focus_and_send_chat_reply(reply_text: str, target_friend: str = "", sidebar
     return {"ok": True, "sent": reply_text}
 
 
+def _set_clipboard_files(file_paths: list[str]) -> bool:
+    """Copy local file path(s) onto the Windows clipboard as CF_HDROP for instant Ctrl+V attachment."""
+    import ctypes.wintypes as wt
+    import struct as _st
+
+    clean_paths = [os.path.abspath(p) for p in file_paths if p and os.path.exists(p)]
+    if not clean_paths:
+        return False
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.OpenClipboard.argtypes = [wt.HWND]
+    user32.OpenClipboard.restype = wt.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wt.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wt.BOOL
+    user32.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
+    user32.SetClipboardData.restype = wt.HANDLE
+    kernel32.GlobalAlloc.argtypes = [wt.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wt.HGLOBAL
+    kernel32.GlobalLock.argtypes = [wt.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wt.HGLOBAL]
+    kernel32.GlobalUnlock.restype = wt.BOOL
+    kernel32.GlobalFree.argtypes = [wt.HGLOBAL]
+    kernel32.GlobalFree.restype = wt.HGLOBAL
+
+    # DROPFILES header (20 bytes): pFiles=20, pt.x=0, pt.y=0, fNC=0, fWide=1 (UTF-16LE)
+    header = _st.pack("<IiiII", 20, 0, 0, 0, 1)
+    payload = ("\0".join(clean_paths) + "\0\0").encode("utf-16-le")
+    blob = header + payload
+    hmem = kernel32.GlobalAlloc(0x0042, len(blob))
+    if not hmem:
+        return False
+    ptr = kernel32.GlobalLock(hmem)
+    if not ptr:
+        kernel32.GlobalFree(hmem)
+        return False
+    ctypes.memmove(ptr, blob, len(blob))
+    kernel32.GlobalUnlock(hmem)
+
+    opened = False
+    for _ in range(5):
+        if user32.OpenClipboard(None):
+            opened = True
+            break
+        time.sleep(0.02)
+    if opened:
+        try:
+            user32.EmptyClipboard()
+            if user32.SetClipboardData(15, hmem):  # CF_HDROP = 15
+                return True
+        finally:
+            user32.CloseClipboard()
+    kernel32.GlobalFree(hmem)
+    return False
+
+
+def _ensure_whatsapp_ready_and_chat(target_friend: str = "", sidebar_hit: dict | None = None) -> tuple[bool, str]:
+    """Activate WhatsApp (desktop or browser tab) and open target_friend chat with minimal latency."""
+    win_t = _active_window_title()
+    if "whatsapp" not in win_t.lower():
+        wa_w = _find_app_window("whatsapp", exclude_browsers=False)
+        if wa_w:
+            _activate_window(wa_w)
+            time.sleep(0.10)
+        else:
+            tab_res, _ = _run_manage_tabs({"action": "switch", "target": "WhatsApp"})
+            if tab_res.get("ok"):
+                time.sleep(0.12)
+            else:
+                op_res, _ = run_tool("open_app", {"name": "whatsapp"})
+                if not op_res.get("ok"):
+                    return False, str(op_res.get("error") or "WhatsApp is not open.")
+                time.sleep(0.35)
+
+    if sidebar_hit is not None:
+        pyautogui.moveTo(sidebar_hit["cx"], sidebar_hit["cy"], duration=0.015)
+        pyautogui.click(sidebar_hit["cx"], sidebar_hit["cy"], button="left")
+        time.sleep(0.15)
+        return True, ""
+
+    tgt = " ".join(str(target_friend or "").strip().split())
+    if not tgt:
+        return True, ""
+
+    t_low = tgt.lower()
+    # 0ms fast check: is this contact's chat already open?
+    items, sw, sh = _collect_wa_pane_items("active", allow_wa_window=True)
+    pane_x = int(sw * 0.34) if sw else 320
+    already_open = False
+    for row in items:
+        cname = str(row[0] or "").strip().lower()
+        cx, cy = int(row[2]), int(row[3])
+        if cx >= pane_x and (cy >= int(sh * 0.72) or cy < int(sh * 0.16)) and t_low in cname:
+            already_open = True
+            break
+    if already_open:
+        return True, ""
+
+    # Sidebar visible direct click (faster than searching)
+    for row in items:
+        cname = str(row[0] or "")
+        ctype = str(row[1] or "")
+        cx, cy = int(row[2]), int(row[3])
+        if cx < int(sw * 0.44) and cy >= int(sh * 0.13) and ctype in ("ListItemControl", "DataItemControl", "ButtonControl"):
+            if t_low in cname.lower():
+                pyautogui.moveTo(cx, cy, duration=0.015)
+                pyautogui.click(cx, cy, button="left")
+                time.sleep(0.16)
+                return True, ""
+
+    # Search sidebar chat box cleanly and select matching row
+    srch = _find_any_ui_elements(("search or start a new chat", "search"), scope="active", pref_types=("Edit", "ComboBox"))
+    if not srch:
+        return False, f"Could not find WhatsApp search box to open '{tgt}'."
+    if not _ensure_input_control_focused(srch[0]["name"], srch[0]["cx"], srch[0]["cy"], scope="active", retry_click=True, settle_timeout=0.15):
+        return False, "Failed to focus WhatsApp search box."
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.press("backspace")
+    _type_unicode_text(tgt, animate=False, allow_paste=True, interval=0.0)
+    time.sleep(0.28)
+    hits = _find_ui_elements_by_name(t_low, scope="active", allow_fuzzy=True)
+    row_hits = [h for h in hits if h["cx"] < int((sw or 1920) * 0.44) and h["cy"] > int((sh or 1080) * 0.14)]
+    if not row_hits:
+        return False, f"Contact '{tgt}' not found in WhatsApp."
+    row_hits.sort(key=lambda h: h["cy"])
+    pyautogui.moveTo(row_hits[0]["cx"], row_hits[0]["cy"], duration=0.015)
+    pyautogui.click(row_hits[0]["cx"], row_hits[0]["cy"], button="left")
+    time.sleep(0.16)
+    return True, ""
+
+
+def _wait_and_send_wa_preview(caption: str = "", timeout: float = 0.85, before_thumb: np.ndarray | None = None) -> tuple[bool, str]:
+    """Wait until WhatsApp file attachment preview appears, apply optional caption, and click Send."""
+    dl = time.monotonic() + timeout
+    preview_ready = False
+    send_btn = None
+
+    while time.monotonic() < dl:
+        add_caps = _find_any_ui_elements(("add a caption", "type a message"), scope="active", pref_types=("Edit",))
+        sends = [
+            b for b in _find_ui_elements_by_name("send", scope="active", allow_fuzzy=False)
+            if "voice" not in b["name"].lower() and b.get("type") in ("Button", "Image", "Pane", None, "ButtonControl")
+        ]
+        # Attachment preview renders a visible Send button even with empty text OR an "Add a caption" box + screen change
+        has_cap = any("add a caption" in (e["name"] or "").lower() for e in add_caps)
+        changed = before_thumb is None or _thumb_changed(before_thumb, _screen_thumb())
+        if sends and (has_cap or changed):
+            send_btn = sends[-1]
+            preview_ready = True
+            break
+        if has_cap:
+            preview_ready = True
+            break
+        time.sleep(0.04)
+
+    if not preview_ready:
+        return False, ""
+
+    if caption:
+        cap_edits = _find_any_ui_elements(("add a caption",), scope="active", pref_types=("Edit",))
+        if cap_edits:
+            _ensure_input_control_focused(cap_edits[0]["name"], cap_edits[0]["cx"], cap_edits[0]["cy"], scope="active", retry_click=False, settle_timeout=0.10)
+        _type_unicode_text(caption, animate=False, allow_paste=True, interval=0.0, soft_newline=True)
+        time.sleep(0.04)
+
+    if send_btn is not None:
+        pyautogui.moveTo(send_btn["cx"], send_btn["cy"], duration=0.015)
+        pyautogui.click(send_btn["cx"], send_btn["cy"], button="left")
+    else:
+        pyautogui.press("enter")
+    time.sleep(0.08)
+    return True, "preview_send"
+
+
+def _fast_send_file_in_whatsapp(
+    file_path: str,
+    target_friend: str = "",
+    caption: str = "",
+    sidebar_hit: dict | None = None,
+) -> dict:
+    """Attach a local file directly in WhatsApp (CF_HDROP Ctrl+V zero-lag fast path + File Dialog fallback) and send."""
+    t0 = time.monotonic()
+    if not file_path or not os.path.isfile(file_path):
+        return {"ok": False, "error": f"File not found: {file_path}"}
+    if disk_assistant.is_sensitive_file(file_path):
+        return {"ok": False, "error": "Refused to share protected key/secret file."}
+
+    ok_chat, err_chat = _ensure_whatsapp_ready_and_chat(target_friend=target_friend, sidebar_hit=sidebar_hit)
+    if not ok_chat:
+        return {"ok": False, "error": err_chat}
+
+    # Ensure compose Edit box is focused cleanly (0ms UIA lookup if already focused)
+    compose_focused = False
+    try:
+        with auto.UIAutomationInitializerInThread():
+            fc = auto.GetFocusedControl()
+            fn = (getattr(fc, "Name", "") or "").lower() if fc else ""
+            if (
+                fc
+                and getattr(fc, "ControlTypeName", "") in _FOCUSED_INPUT_TYPES
+                and getattr(fc, "HasKeyboardFocus", None) is not False
+                and any(w in fn for w in ("type a message", "write a message"))
+                and (not target_friend or target_friend.lower() in fn)
+            ):
+                compose_focused = True
+    except Exception:
+        pass
+
+    if not compose_focused:
+        edits = _find_any_ui_elements(("type a message", "write a message"), scope="active", pref_types=("Edit",))
+        if not edits:
+            return {"ok": False, "error": "WhatsApp compose message box not open."}
+        if target_friend:
+            tl = target_friend.lower()
+            t_ed = [e for e in edits if tl in (e["name"] or "").lower()]
+            if t_ed:
+                edits = t_ed
+        _ensure_input_control_focused(edits[0]["name"], edits[0]["cx"], edits[0]["cy"], scope="active", retry_click=True, settle_timeout=0.14)
+
+    fname = os.path.basename(file_path)
+    # Method 1: Ultra-fast CF_HDROP Ctrl+V paste directly into WhatsApp (<0.5s, zero Open dialog!)
+    if _set_clipboard_files([file_path]):
+        before_th = _screen_thumb()
+        time.sleep(0.02)
+        pyautogui.hotkey("ctrl", "v")
+        sent_ok, via = _wait_and_send_wa_preview(caption=caption, timeout=0.80, before_thumb=before_th)
+        if sent_ok:
+            return {
+                "ok": True,
+                "sent_file": fname,
+                "full_path": file_path,
+                "contact": target_friend or "active_chat",
+                "via": "clipboard_hdrop",
+                "elapsed_sec": round(time.monotonic() - t0, 2),
+            }
+
+    # Method 2: Guaranteed fallback via Attach -> Document -> #32770 Direct Submit -> Send
+    att = _find_any_ui_elements(("attach", "attach file"), scope="active", pref_types=("Button",))
+    if not att:
+        return {"ok": False, "error": "Could not locate WhatsApp Attach button."}
+    pyautogui.moveTo(att[0]["cx"], att[0]["cy"], duration=0.015)
+    pyautogui.click(att[0]["cx"], att[0]["cy"], button="left")
+    dl_menu = time.monotonic() + 1.0
+    doc_btn = None
+    while time.monotonic() < dl_menu:
+        docs = _find_any_ui_elements(("document",), scope="active", pref_types=("Button", "MenuItem", "ListItem", "Text"))
+        if docs:
+            doc_btn = docs[0]
+            break
+        time.sleep(0.04)
+    if doc_btn is None:
+        return {"ok": False, "error": "WhatsApp 'Document' option did not appear."}
+    pyautogui.moveTo(doc_btn["cx"], doc_btn["cy"], duration=0.015)
+    pyautogui.click(doc_btn["cx"], doc_btn["cy"], button="left")
+
+    dl_dlg = time.monotonic() + 2.2
+    dlg_hwnd = 0
+    while time.monotonic() < dl_dlg:
+        hwnd_now = _active_window_hwnd()
+        if _is_file_open_dialog(hwnd_now):
+            dlg_hwnd = hwnd_now
+            break
+        time.sleep(0.04)
+    if not dlg_hwnd:
+        return {"ok": False, "error": "Windows File Open dialog did not open."}
+
+    ok_sub, err_sub = _submit_file_in_open_dialog(dlg_hwnd, file_path)
+    if not ok_sub:
+        return {"ok": False, "error": err_sub or "Failed to submit file in Open dialog."}
+
+    sent_ok2, _ = _wait_and_send_wa_preview(caption=caption, timeout=1.6, before_thumb=None)
+    if not sent_ok2:
+        pyautogui.press("enter")
+        time.sleep(0.10)
+    return {
+        "ok": True,
+        "sent_file": fname,
+        "full_path": file_path,
+        "contact": target_friend or "active_chat",
+        "via": "attach_dialog_direct",
+        "elapsed_sec": round(time.monotonic() - t0, 2),
+    }
+
+
+def _extract_wa_file_query_with_llm(incoming_text: str) -> dict | None:
+    """Fast fallback query extractor when a WhatsApp file request uses natural/mixed phrasing."""
+    import urllib.request
+
+    keys = load_gemini_keys()
+    if not keys:
+        return None
+    prompt = (
+        "Does this WhatsApp message ask to send a local file/document/photo/slides? "
+        f"Message: {incoming_text!r}\n"
+        'Reply ONLY strict JSON: {"is_file_request": true/false, "query": "clean keywords", "file_type": "pdf/doc/ppt/excel/archive/image/video or empty"}'
+    )
+    body = json.dumps({
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 64},
+    }).encode("utf-8")
+    for api_key in keys[:2]:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=2.2) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            txt = "".join(
+                str(p.get("text") or "")
+                for p in (((data.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
+            ).strip()
+            m_j = re.search(r"\{.*\}", txt, re.DOTALL)
+            if m_j:
+                obj = json.loads(m_j.group(0))
+                if obj.get("is_file_request") and str(obj.get("query") or obj.get("file_type") or "").strip():
+                    return {
+                        "query": str(obj.get("query") or "").strip(),
+                        "file_type": str(obj.get("file_type") or "").strip().lower(),
+                    }
+                return None
+        except Exception:
+            continue
+    return None
+
+
+def _try_handle_wa_monitor_file_request(rule: dict, evt: dict) -> dict | None:
+    """Detect incoming WhatsApp file request, locate file on disk, and send immediately without lag.
+    Returns result dict if handled cleanly (sent, clarified, or error on auto_send_file); else None to allow normal text reply."""
+    ttype = str(rule.get("then_type") or "").strip().lower()
+    inst = str(rule.get("then_instruction") or "").strip().lower()
+    if ttype not in ("auto_reply", "auto_send_file"):
+        return None
+    if ttype == "auto_reply":
+        if rule.get("reply_text"):
+            return None
+        if any(p in inst for p in ("text only", "only roast", "roast only", "no file")) and "file" not in inst:
+            return None
+
+    incoming = str(evt.get("incoming") or "").strip()
+    if not incoming:
+        return None
+
+    req = disk_assistant.extract_wa_file_request(incoming)
+    if req is None and (
+        ttype == "auto_send_file"
+        or any(w in inst for w in ("file", "disk", "pdf", "doc", "ppt", "share", "send"))
+    ):
+        if disk_assistant._WA_SHARE_VERBS_RE.search(incoming) or disk_assistant._WA_NEED_VERBS_RE.search(incoming):
+            req = _extract_wa_file_query_with_llm(incoming)
+    if req is None:
+        return None
+
+    q = str(req.get("query") or "").strip()
+    ft = str(req.get("file_type") or "").strip()
+    if not q and not ft:
+        return None
+
+    matched, candidates = disk_assistant.find_best_file(query=q, file_type=ft)
+    target_friend = str(rule.get("target") or "").strip()
+    if matched is not None:
+        res = _fast_send_file_in_whatsapp(
+            matched["path"],
+            target_friend=target_friend,
+            sidebar_hit=None,
+        )
+        if res.get("ok"):
+            return {
+                "handled": True,
+                "action": "sent_file",
+                "file_name": matched["name"],
+                "full_path": matched["path"],
+                "via": res.get("via"),
+                "elapsed_sec": res.get("elapsed_sec"),
+            }
+        return {"handled": True, "action": "error", "error": res.get("error", "Send failed.")}
+
+    if candidates and len(candidates) > 1:
+        names = ", ".join(c["name"] for c in candidates[:3])
+        clarify = f"Found multiple files matching '{q}': {names} — which one should I send?"
+        _focus_and_send_chat_reply(clarify, target_friend, None)
+        return {"handled": True, "action": "clarified", "reply": clarify}
+
+    if ttype == "auto_send_file":
+        miss_msg = f"Checked my disk, could not find '{q or ft}'. Tell me the exact file name."
+        _focus_and_send_chat_reply(miss_msg, target_friend, None)
+        return {"handled": True, "action": "not_found", "reply": miss_msg}
+    return None
+
+
 _LAST_USER_UTTERANCE = ""
 _MONITOR_GENERIC_WA_CONDS = {
     "", "new message", "any message", "message", "messages", "incoming",
@@ -7088,7 +7543,7 @@ def _is_conditional_monitor_request(user_text: str) -> str | None:
     if not cond_part or not then_part:
         return None
     if not _re_cm.search(
-        r"\b(open|opens|opened|close|closes|closed|click|clicks|clicked|play|plays|played|pause|stops?|ends?|finish(?:es|ed)?|loads?|appears?|shows?|disappears?|vanish(?:es)?|sends?|messages?|texts?|replies?|chats?|changes?|switch(?:es|ed)?|drops?|reaches?|hits?|pops?|happens?|sees?|visible|fights?|fighting|ready|available|complete[sd]?|done|error|popup|dialog)\b",
+        r"\b(open|opens|opened|close|closes|closed|click|clicks|clicked|play|plays|played|pause|stops?|ends?|finish(?:es|ed)?|loads?|appears?|shows?|disappears?|vanish(?:es)?|sends?|messages?|texts?|replies?|chats?|asks?|asked|requests?|requested|wants?|needs?|changes?|switch(?:es|ed)?|drops?|reaches?|hits?|pops?|happens?|sees?|visible|fights?|fighting|ready|available|complete[sd]?|done|error|popup|dialog)\b",
         cond_part,
     ):
         return None
@@ -7565,7 +8020,7 @@ class _MonitorManager:
         if wtype not in ("whatsapp_chat", "window_title", "ui_element", "screen_text", "screen_visual", "screen_change"):
             return {"ok": False, "error": f"Unsupported watch_type '{watch_type}'. Use whatsapp_chat, window_title, ui_element, screen_text, screen_visual, or screen_change."}
         ttype = str(then_type or ("auto_reply" if wtype == "whatsapp_chat" else "notify_ai")).strip().lower()
-        if ttype not in ("auto_reply", "click_ui", "type_text", "hotkey", "open_app", "close_window", "manage_tabs", "notify_ai", "agent_task"):
+        if ttype not in ("auto_reply", "auto_send_file", "click_ui", "type_text", "hotkey", "open_app", "close_window", "manage_tabs", "notify_ai", "agent_task"):
             ttype = "notify_ai"
         if once is None:
             once = False if wtype == "whatsapp_chat" else True
@@ -8349,6 +8804,61 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         return _run_manage_tabs(args)
     if name == "manage_monitors":
         return _run_manage_monitors(args)
+    if name == "find_disk_files":
+        q_f = str(args.get("query") or "")
+        ft_f = str(args.get("file_type") or "")
+        tf_f = str(args.get("time_filter") or "")
+        fld_f = str(args.get("folder") or "")
+        lim_f = int(args.get("limit") or 8)
+        if args.get("open_first"):
+            best, all_hits = disk_assistant.find_best_file(
+                query=q_f, file_type=ft_f, time_filter=tf_f, folder=fld_f
+            )
+            if best is not None:
+                op_r = disk_assistant.open_file_on_disk(best["path"])
+                op_r["matches_count"] = len(all_hits)
+                op_r["file"] = best
+                return op_r, None
+            if all_hits:
+                return {
+                    "ok": False,
+                    "ambiguous": True,
+                    "matches": all_hits,
+                    "note": "Multiple distinct files matched; ask the user which one to open.",
+                }, None
+            return {"ok": False, "matches": [], "error": f"No matching local files found for '{q_f or ft_f}'."}, None
+        hits = disk_assistant.search_files(
+            query=q_f, file_type=ft_f, time_filter=tf_f, folder=fld_f, limit=lim_f
+        )
+        return {"ok": True, "count": len(hits), "matches": hits}, None
+    if name == "organize_downloads":
+        res_org = disk_assistant.organize_downloads(
+            action=str(args.get("action") or "preview"),
+            confirm=bool(args.get("confirm", False)),
+            categories=list(args.get("categories") or []) or None,
+        )
+        return res_org, None
+    if name == "send_file_whatsapp":
+        fq = str(args.get("file_query") or "").strip()
+        contact = str(args.get("contact") or "").strip()
+        caption = str(args.get("caption") or "").strip()
+        ft_w = str(args.get("file_type") or "").strip()
+        tf_w = str(args.get("time_filter") or "").strip()
+        fld_w = str(args.get("folder") or "").strip()
+        best, all_hits = disk_assistant.find_best_file(
+            query=fq, file_type=ft_w, time_filter=tf_w, folder=fld_w
+        )
+        if best is None:
+            if all_hits:
+                return {
+                    "ok": False,
+                    "ambiguous": True,
+                    "matches": all_hits,
+                    "error": f"Multiple files matched '{fq}'; ask user which one to send on WhatsApp.",
+                }, None
+            return {"ok": False, "error": f"File '{fq or ft_w}' not found in user folders."}, None
+        res_send = _fast_send_file_in_whatsapp(best["path"], target_friend=contact, caption=caption)
+        return res_send, capture_screen_jpeg_b64(grid=True) if res_send.get("ok") else None
     if name == "list_ui_elements":
         scope = "taskbar" if str(args.get("scope") or "active").lower() == "taskbar" else "active"
         query = str(args.get("query") or "").strip()
@@ -10854,15 +11364,61 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
     return {"ok": False, "error": f"Unknown tool: {name}"}, None
 
 
-class AudioPlayer:
-    """Thread-safe ring buffer for smooth 24kHz PCM playback with barge-in flush."""
+_LIVE_FPS = 0.5
+_SPOKEN_SPEED = 1.0
 
-    def __init__(self):
+
+def set_live_fps(fps: float) -> float:
+    """Update live screen capture rate (0.1..2.0 FPS) immediately."""
+    global _LIVE_FPS
+    try:
+        val = round(max(0.1, min(2.0, float(fps))), 2)
+    except (TypeError, ValueError):
+        val = 0.5
+    _LIVE_FPS = val
+    return val
+
+
+def get_live_fps() -> float:
+    """Return active live screen capture rate in FPS."""
+    return _LIVE_FPS
+
+
+def set_spoken_speed(speed: float) -> float:
+    """Update default spoken TTS playback speed multiplier (0.75..1.50)."""
+    global _SPOKEN_SPEED
+    try:
+        val = round(max(0.75, min(1.50, float(speed))), 2)
+    except (TypeError, ValueError):
+        val = 1.0
+    _SPOKEN_SPEED = val
+    return val
+
+
+def get_spoken_speed() -> float:
+    """Return active spoken TTS playback speed multiplier."""
+    return _SPOKEN_SPEED
+
+
+_SPEED_FRAME = 720
+_SPEED_HS = 360
+_SPEED_SEARCH = 120
+_SPEED_HANN = (0.5 * (1.0 - np.cos(2.0 * np.pi * np.arange(_SPEED_FRAME, dtype=np.float32) / _SPEED_FRAME))).astype(np.float32)
+
+
+class AudioPlayer:
+    """Thread-safe ring buffer for smooth 24kHz PCM playback with barge-in flush and live WSOLA speed."""
+
+    def __init__(self, speed: float | None = None):
         self._buf = bytearray()
         self._lock = asyncio.Lock() if False else None
         import threading
         self._tlock = threading.Lock()
         self._last_play_ts = 0.0
+        self._speed = set_spoken_speed(speed) if speed is not None else _SPOKEN_SPEED
+        self._speed_in = np.empty(0, dtype=np.float32)
+        self._speed_tail: np.ndarray | None = None
+        self._speed_nom = 0
         self.stream = sd.RawOutputStream(
             samplerate=OUTPUT_RATE,
             channels=1,
@@ -10870,6 +11426,100 @@ class AudioPlayer:
             blocksize=1024,
             callback=self._callback,
         )
+
+    def _reset_speed_state(self) -> None:
+        self._speed_in = np.empty(0, dtype=np.float32)
+        self._speed_tail = None
+        self._speed_nom = 0
+
+    def set_speed(self, speed: float) -> float:
+        val = set_spoken_speed(speed)
+        with self._tlock:
+            self._speed = val
+            if abs(val - 1.0) < 0.02:
+                self._reset_speed_state()
+        return val
+
+    def _time_scale_push_locked(self, pcm: bytes) -> bytes:
+        speed = self._speed
+        if abs(speed - 1.0) < 0.02:
+            return pcm
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+        if samples.size == 0:
+            return b""
+        self._speed_in = np.concatenate((self._speed_in, samples)) if self._speed_in.size else samples
+
+        n = _SPEED_FRAME
+        hs = _SPEED_HS
+        k = _SPEED_SEARCH
+        ha = max(120, round(hs * speed))
+        win_in = _SPEED_HANN[:hs]
+        win_out = _SPEED_HANN[hs:]
+        out_chunks: list[np.ndarray] = []
+
+        if self._speed_tail is None:
+            if self._speed_in.size < n:
+                return b""
+            first = self._speed_in[:n]
+            out_chunks.append(first[:hs])
+            self._speed_tail = first[hs:].copy()
+            self._speed_nom = ha
+
+        while self._speed_in.size >= self._speed_nom + k + n:
+            lo = max(0, self._speed_nom - k)
+            hi = min(int(self._speed_in.size) - n, self._speed_nom + k)
+            if hi <= lo:
+                best = lo
+            else:
+                tail = self._speed_tail
+                seg = self._speed_in[lo : hi + hs]
+                corr = np.correlate(seg, tail, mode="valid")
+                sq = seg * seg
+                csum = np.empty(seg.size + 1, dtype=np.float32)
+                csum[0] = 0.0
+                np.cumsum(sq, out=csum[1:])
+                win_e = csum[hs:] - csum[:-hs]
+                score = corr / np.sqrt(np.maximum(win_e, 1.0))
+                best = lo + int(np.argmax(score))
+            cand = self._speed_in[best : best + n]
+            out_hop = self._speed_tail * win_out + cand[:hs] * win_in
+            out_chunks.append(out_hop)
+            self._speed_tail = cand[hs:].copy()
+            self._speed_nom += ha
+            shift = max(0, self._speed_nom - k)
+            if shift >= 2048:
+                self._speed_in = self._speed_in[shift:]
+                self._speed_nom -= shift
+
+        if not out_chunks:
+            return b""
+        merged = np.concatenate(out_chunks) if len(out_chunks) > 1 else out_chunks[0]
+        return np.clip(np.rint(merged), -32768, 32767).astype("<i2").tobytes()
+
+    def flush(self) -> None:
+        """Emit any trailing WSOLA tail cleanly at turn completion without delaying playback."""
+        with self._tlock:
+            out_parts: list[np.ndarray] = []
+            if self._speed_tail is not None:
+                if abs(self._speed - 1.0) >= 0.02 and self._speed_in.size > self._speed_nom:
+                    rem = self._speed_in[max(0, self._speed_nom - _SPEED_SEARCH) :]
+                    take = min(_SPEED_HS, int(rem.size))
+                    if take > 16:
+                        tail_blend = self._speed_tail[:take] * _SPEED_HANN[_SPEED_HS : _SPEED_HS + take] + rem[:take] * _SPEED_HANN[:take]
+                        out_parts.append(tail_blend)
+                        if rem.size > take:
+                            out_parts.append(rem[take:])
+                    else:
+                        fade = self._speed_tail * _SPEED_HANN[_SPEED_HS:]
+                        out_parts.append(fade)
+                else:
+                    out_parts.append(self._speed_tail * _SPEED_HANN[_SPEED_HS:])
+            elif self._speed_in.size > 0:
+                out_parts.append(self._speed_in)
+            if out_parts:
+                merged = np.concatenate(out_parts) if len(out_parts) > 1 else out_parts[0]
+                self._buf.extend(np.clip(np.rint(merged), -32768, 32767).astype("<i2").tobytes())
+            self._reset_speed_state()
 
     def _callback(self, outdata, frames, time_info, status):
         import time
@@ -10895,11 +11545,14 @@ class AudioPlayer:
 
     def push(self, pcm: bytes):
         with self._tlock:
-            self._buf.extend(pcm)
+            scaled = self._time_scale_push_locked(pcm)
+            if scaled:
+                self._buf.extend(scaled)
 
     def clear(self):
         with self._tlock:
             self._buf.clear()
+            self._reset_speed_state()
 
     def start(self):
         self.stream.start()
@@ -10928,7 +11581,7 @@ def _guard_turn_tool_call(
     turn_opened_apps_order: list[str] | None = None,
 ) -> dict | None:
     """Return a short-circuit result dict if a tool call is redundant/looping, else None."""
-    if name in ("open_app", "close_window", "click_ui_element", "click_screen", "click_tag", "type_text", "press_hotkey", "manage_tabs"):
+    if name in ("open_app", "close_window", "click_ui_element", "click_screen", "click_tag", "type_text", "press_hotkey", "manage_tabs", "send_file_whatsapp"):
         cond_then = _is_conditional_monitor_request(turn_user_text)
         if cond_then is not None:
             return {
@@ -11326,10 +11979,22 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
     _STATUS_CALLBACK = (lambda msg, persist=False, done=False: on_reply(msg, done, persist=persist)) if on_reply is not None else None
     threading.Thread(target=_get_start_apps, daemon=True).start()
     threading.Thread(target=_ensure_ocr_worker, daemon=True).start()
+    threading.Thread(target=disk_assistant.warm_index, daemon=True).start()
     keys = load_gemini_keys()
     ws_base = (
         "wss://generativelanguage.googleapis.com/ws/"
         "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+    )
+
+    ui_cfg = jarvis_config.load_ui_settings()
+    active_voice = (str(ui_cfg.get("voice") or "").strip() or os.getenv("GEMINI_LIVE_VOICE", VOICE).strip() or VOICE)
+    set_live_fps(fps)
+    set_spoken_speed(float(ui_cfg.get("spoken_speed", 1.0)))
+    custom_live_prompt = str(ui_cfg.get("custom_live_prompt") or "").strip()
+    eff_system_instruction = (
+        SYSTEM_INSTRUCTION
+        if not custom_live_prompt
+        else f"{SYSTEM_INSTRUCTION}\n\nUSER CUSTOM GEMINI LIVE MODIFICATIONS:\n{custom_live_prompt}"
     )
 
     loop = asyncio.get_running_loop()
@@ -11353,8 +12018,8 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
     )
     mic_stream.start()
 
-    mode_label = f"live-screen @ {fps:g} FPS" if live_screen else "on-demand screenshots"
-    print(f"Starting Desktop Jarvis ({model}, voice={VOICE}, vision={mode_label})...")
+    mode_label = f"live-screen @ {get_live_fps():g} FPS" if live_screen else "on-demand screenshots"
+    print(f"Starting Desktop Jarvis ({model}, voice={active_voice}, speed={get_spoken_speed():g}x, vision={mode_label})...")
     print("Headphones recommended! Slam mouse to top-left corner = failsafe. Ctrl+C to quit.\n")
 
     try:
@@ -11364,7 +12029,7 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
                     "speechConfig": {
-                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": VOICE}}
+                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": active_voice}}
                     },
                 },
                 "realtimeInputConfig": {
@@ -11375,7 +12040,7 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                         "silenceDurationMs": 450,
                     }
                 },
-                "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+                "systemInstruction": {"parts": [{"text": eff_system_instruction}]},
                 "tools": TOOLS,
                 "inputAudioTranscription": {},
                 "outputAudioTranscription": {},
@@ -12326,8 +12991,11 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                             if out_tx:
                                 _emit_chunk_or_buffer(out_tx)
 
-                            if sc.get("turnComplete") and reply_chunks:
-                                _finish_reply_turn()
+                            if sc.get("turnComplete"):
+                                if hasattr(player, "flush"):
+                                    player.flush()
+                                if reply_chunks:
+                                    _finish_reply_turn()
                     except websockets.exceptions.ConnectionClosed as exc:
                         disconnect_reason = str(exc)
                         return
@@ -12336,9 +13004,19 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                         return
 
                 async def stream_screen():
-                    interval = 1.0 / max(0.1, min(2.0, fps))
                     last_thumb = None
                     last_sent_t = 0.0
+
+                    async def _wait_fps_interval():
+                        target = 1.0 / max(0.1, min(2.0, _LIVE_FPS))
+                        slept = 0.0
+                        while slept < target and not APP_EXIT.is_set():
+                            step = min(0.25, target - slept)
+                            await asyncio.sleep(step)
+                            slept += step
+                            cur = 1.0 / max(0.1, min(2.0, _LIVE_FPS))
+                            if cur < target:
+                                target = cur
 
                     def _grab_and_encode(prev_t: np.ndarray | None, force_send: bool):
                         raw_img = ImageGrab.grab()
@@ -12359,13 +13037,13 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                             now_s = time.monotonic()
                             img_b64, cur_thumb = await asyncio.to_thread(_grab_and_encode, last_thumb, (now_s - last_sent_t) >= 6.0)
                             if img_b64 is None:
-                                await asyncio.sleep(interval)
+                                await _wait_fps_interval()
                                 continue
                         except RuntimeError:
                             break
                         except Exception as e:
                             print(f"[SCREEN] capture skipped: {e}", flush=True)
-                            await asyncio.sleep(interval)
+                            await _wait_fps_interval()
                             continue
                         ok = await ws_send(json.dumps({
                             "realtimeInput": {
@@ -12379,7 +13057,7 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                             break
                         last_thumb = cur_thumb
                         last_sent_t = time.monotonic()
-                        await asyncio.sleep(interval)
+                        await _wait_fps_interval()
 
                 async def run_monitors():
                     from collections import deque as _dq_mon
@@ -12418,7 +13096,7 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                             mid = r_mon["id"]
                             ttype = r_mon["then_type"]
                             ev_kind = evt.get("event_type", "")
-                            if ttype == "auto_reply":
+                            if ttype in ("auto_reply", "auto_send_file"):
                                 if ev_kind in ("whatsapp_unread_sidebar", "whatsapp_background_unread"):
                                     async with tool_lock:
                                         if APP_EXIT.is_set():
@@ -12444,6 +13122,15 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                                         evt["incoming"] = " | ".join(x[1] for x in d_n["incoming_items"][-2:])
                                         evt["recent_context"] = [x[1] for x in d_n["incoming_items"][-5:]]
                                         evt["recent_dialogue"] = d_n.get("recent_dialogue") or []
+                                        f_res = await asyncio.to_thread(_try_handle_wa_monitor_file_request, r_mon, evt)
+                                        if f_res and f_res.get("handled"):
+                                            note_f = f_res.get("file_name") or f_res.get("reply") or f_res.get("error") or ""
+                                            _MONITOR_MANAGER.record_sent_reply(mid, note_f)
+                                            print(f"[MONITOR #{mid}] {r_mon.get('target') or 'Chat'}: {evt['incoming']!r} -> File action ({f_res.get('action')}): {note_f}", flush=True)
+                                            _report_status(f"WhatsApp file {f_res.get('action')}: {note_f}")
+                                            continue
+                                        if ttype == "auto_send_file":
+                                            continue
                                         reply_txt = await asyncio.to_thread(_MONITOR_MANAGER.prepare_reply_for_event, evt)
                                         if reply_txt:
                                             s_res = await asyncio.to_thread(_focus_and_send_chat_reply, reply_txt, r_mon.get("target", ""), None)
@@ -12452,6 +13139,19 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                                                 print(f"[MONITOR #{mid}] {r_mon.get('target') or 'Chat'}: {evt['incoming']!r} -> Replied: {reply_txt!r}", flush=True)
                                                 _report_status(f"Auto-replied to {r_mon.get('target') or 'chat'}: {reply_txt}")
                                 else:
+                                    handled_file = False
+                                    async with tool_lock:
+                                        if APP_EXIT.is_set():
+                                            continue
+                                        f_res = await asyncio.to_thread(_try_handle_wa_monitor_file_request, r_mon, evt)
+                                        if f_res and f_res.get("handled"):
+                                            handled_file = True
+                                            note_f = f_res.get("file_name") or f_res.get("reply") or f_res.get("error") or ""
+                                            _MONITOR_MANAGER.record_sent_reply(mid, note_f)
+                                            print(f"[MONITOR #{mid}] {r_mon.get('target') or 'Chat'}: {evt.get('incoming')!r} -> File action ({f_res.get('action')}): {note_f}", flush=True)
+                                            _report_status(f"WhatsApp file {f_res.get('action')}: {note_f}")
+                                    if handled_file or ttype == "auto_send_file":
+                                        continue
                                     reply_txt = await asyncio.to_thread(_MONITOR_MANAGER.prepare_reply_for_event, evt)
                                     if not reply_txt:
                                         continue
@@ -12630,6 +13330,7 @@ if __name__ == "__main__":
     cli_args = parser.parse_args()
     if not jarvis_config.ensure_api_keys(force=cli_args.setup, inline_key=GEMINI_API_KEY):
         sys.exit(0)
+    jarvis_config.apply_startup_settings(cli_args)
     threading.Thread(target=_ensure_ocr_worker, daemon=True).start()
     ui = None
     try:

@@ -562,14 +562,20 @@ def _draw_speaker_vector(canvas, draw, x, y, muted, hovered):
             draw.line(((x + 3.2)*s, (yy + 4.0)*s, (x + 10.4)*s, (yy - 4.0)*s), fill=col, width=round(2.6*s))
 
 
-def _draw_menu_vector(canvas, draw, x, y, menu_open, hovered):
+def _get_accent_preset(accent: str | None = None) -> dict:
+    key = (accent or _ACTIVE_ACCENT or "ultramarine").strip().lower()
+    return jarvis_config.ACCENT_PRESETS.get(key, jarvis_config.ACCENT_PRESETS["ultramarine"])
+
+
+def _draw_menu_vector(canvas, draw, x, y, menu_open, hovered, accent: str = "ultramarine"):
     s = SCALE
     if menu_open:
+        ap = _get_accent_preset(accent)
         stops = [
-            (0.0, (54, 82, 148, 255) if hovered else (38, 60, 114, 255)),
-            (1.0, (28, 44, 84, 255) if hovered else (22, 34, 66, 255)),
+            (0.0, ap["wing_top"] if hovered else ap["wing_top_idle"]),
+            (1.0, ap["wing_bot"] if hovered else ap["wing_bot_idle"]),
         ]
-        rim_rgb, rim_a = (132, 178, 255), 185 if hovered else 145
+        rim_rgb, rim_a = ap["wing_rim"], 185 if hovered else 145
         fg = (255, 255, 255, 255)
     elif hovered:
         stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
@@ -636,7 +642,7 @@ def _layout_coords(layout: str = "center") -> dict:
 
 
 @lru_cache(maxsize=96)
-def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn, layout: str = "center", menu_open: bool = False):
+def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn, layout: str = "center", menu_open: bool = False, accent: str = "ultramarine"):
     """Render monochrome pure-black 3D wing controls + larger high-definition 1x typography for the given layout."""
     cfg = _layout_coords(layout)
     lw_s, rw_s = cfg["lw_shift"], cfg["rw_shift"]
@@ -694,7 +700,7 @@ def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn, l
     div_x = lx2 + 12.0
     draw.line((div_x * SCALE, (PILL_CY - 16) * SCALE, div_x * SCALE, (PILL_CY + 16) * SCALE), fill=(18, 18, 20, 235), width=round(1.2*SCALE))
     draw.line(((div_x + 1.5) * SCALE, (PILL_CY - 16) * SCALE, (div_x + 1.5) * SCALE, (PILL_CY + 16) * SCALE), fill=(72, 72, 78, 125), width=SCALE)
-    _draw_menu_vector(canvas, draw, cfg["menu_x"], MENU_Y, menu_open, hover_btn == "menu")
+    _draw_menu_vector(canvas, draw, cfg["menu_x"], MENU_Y, menu_open, hover_btn == "menu", accent=accent)
     _draw_close_vector(canvas, draw, cfg["close_x"], CLOSE_Y, hover_btn == "close")
 
     # Downsample vectors cleanly with premultiplied RGBa, THEN draw crisp 1x HD typography
@@ -743,7 +749,7 @@ def _sliced_backdrop(cur_w: int, alpha_scale: float):
     return _slice_pill_image(_pill_backdrop_1x(PILL_WIDTH, 1.0), cur_w, alpha_scale)
 
 
-def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None, progress=None, bounce_y=0.0, blink=0.0, implode=0.0, layout: str = "center", menu_open: bool = False):
+def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None, progress=None, bounce_y=0.0, blink=0.0, implode=0.0, layout: str = "center", menu_open: bool = False, accent: str = "ultramarine"):
     if progress is None:
         progress = 1.0 if width > WIDTH else 0.0
     progress = max(0.0, min(1.08, float(progress)))
@@ -775,7 +781,7 @@ def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None
         if progress > 0.14:
             wing_alpha = min(1.0, (progress - 0.14) / 0.55)
             wing_hover = hover_btn if hover_btn in ("mic", "speaker", "live", "menu", "close") else None
-            part_a, part_b = _wings_1x(state, live, muted, mic_muted, wing_hover, layout, menu_open)
+            part_a, part_b = _wings_1x(state, live, muted, mic_muted, wing_hover, layout, menu_open, accent)
             ctrl_w = vis_w - WIDTH
             wings = Image.new("RGBA", (vis_w, HEIGHT))
             if layout == "right":
@@ -1044,6 +1050,8 @@ def render_caption(text: str, reveal_px: float | None = None) -> Image.Image:
 
 
 
+_ACTIVE_ACCENT = "ultramarine"
+
 _MENU_RGBA = {
     "bg_outer": (17, 18, 22, 255),
     "bg_header": (21, 23, 28, 255),
@@ -1071,6 +1079,27 @@ _MENU_RGB = {
     "fg_muted": (134, 143, 162),
     "danger_fg": (252, 165, 165),
 }
+
+
+def _apply_menu_accent(accent_name: str) -> str:
+    """Apply an accent preset across Mascot Menu palettes and clear themed sprite caches."""
+    global _ACTIVE_ACCENT
+    key = (accent_name or "ultramarine").strip().lower()
+    if key not in jarvis_config.ACCENT_PRESETS:
+        key = "ultramarine"
+    _ACTIVE_ACCENT = key
+    ap = jarvis_config.ACCENT_PRESETS[key]
+    _MENU_RGBA["accent"] = ap["accent"]
+    _MENU_RGBA["accent_hover"] = ap["accent_hover"]
+    _MENU_RGBA["accent_soft"] = ap["accent_soft"]
+    _MENU_RGBA["accent_border"] = ap["accent_border"]
+    _MENU_RGB["accent_bright"] = ap["accent_bright"]
+    try:
+        _menu_switch_img.cache_clear()
+        _wings_1x.cache_clear()
+    except Exception:
+        pass
+    return key
 
 _GUIDE_CONTROLS = [
     ("Hover", "Expand floating bar"),
@@ -1354,16 +1383,19 @@ def _menu_mascot_badge(px_size: int) -> Image.Image:
     return base.resize((px_size, px_size), Image.Resampling.LANCZOS)
 
 
-@lru_cache(maxsize=16)
-def _menu_switch_img(on: bool, w_px: int, h_px: int) -> Image.Image:
-    """Render a 4x-supersampled matte charcoal / ultramarine 3D pill toggle switch."""
+@lru_cache(maxsize=32)
+def _menu_switch_img(on: bool, w_px: int, h_px: int, accent: str = "ultramarine") -> Image.Image:
+    """Render a 4x-supersampled matte charcoal / active-accent 3D pill toggle switch."""
     s = SCALE
     hi_w, hi_h = w_px * s, h_px * s
     img = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
     rad = (hi_h - 2 * s) // 2
     if on:
-        stops = [(0.0, (48, 108, 245, 255)), (1.0, (29, 78, 216, 255))]
-        rim_rgb, rim_a = (130, 178, 255), 185
+        ap = _get_accent_preset(accent)
+        top_c = (*ap["swatch"], 255)
+        bot_c = ap["accent"]
+        stops = [(0.0, top_c), (1.0, bot_c)]
+        rim_rgb, rim_a = ap["accent_bright"], 185
         knob_stops = [(0.0, (255, 255, 255, 255)), (1.0, (218, 228, 248, 255))]
         knob_cx = w_px - h_px * 0.5
     else:
@@ -1444,8 +1476,9 @@ class _MascotMenuPanel:
 
     TABS = (
         ("how_to", "How to Use"),
-        ("features", "All Features"),
-        ("commands", "Voice & Shortcuts"),
+        ("features", "Features"),
+        ("commands", "Voice & Keys"),
+        ("settings", "Settings"),
         ("about", "About"),
     )
 
@@ -1606,17 +1639,29 @@ class _MascotMenuPanel:
         self._view_canvas.pack(side="left", fill="both", expand=True)
         self._tab_img_id = self._view_canvas.create_image(0, 0, anchor="nw")
         self._view_hov_id = self._view_canvas.create_image(0, 0, anchor="nw")
+        self._prompt_text: tk.Text | None = None
+        self._prompt_win_id: int | None = None
+        self._draft_prompt: str = str(getattr(overlay, "custom_live_prompt", "") or "")
+        self._settings_status_msg: str = ""
         self._view_canvas.bind("<Motion>", self._on_view_motion)
         self._view_canvas.bind("<Leave>", lambda _e: self._set_view_hover(None))
         self._view_canvas.bind("<Button-1>", self._on_view_click)
 
+        def _nav_scroll(action):
+            try:
+                if self._prompt_text is not None and self.win.focus_get() is self._prompt_text:
+                    return
+            except Exception:
+                pass
+            action()
+
         win.bind("<Escape>", lambda _e: self.overlay.close_menu())
-        win.bind("<Up>", lambda _e: self.scroll_by(-self._px(52)))
-        win.bind("<Down>", lambda _e: self.scroll_by(self._px(52)))
-        win.bind("<Prior>", lambda _e: self.scroll_by(-self.view_h * 0.80))
-        win.bind("<Next>", lambda _e: self.scroll_by(self.view_h * 0.80))
-        win.bind("<Home>", lambda _e: self.scroll_to(0.0))
-        win.bind("<End>", lambda _e: self.scroll_to(self._max_scroll))
+        win.bind("<Up>", lambda _e: _nav_scroll(lambda: self.scroll_by(-self._px(52))))
+        win.bind("<Down>", lambda _e: _nav_scroll(lambda: self.scroll_by(self._px(52))))
+        win.bind("<Prior>", lambda _e: _nav_scroll(lambda: self.scroll_by(-self.view_h * 0.80)))
+        win.bind("<Next>", lambda _e: _nav_scroll(lambda: self.scroll_by(self.view_h * 0.80)))
+        win.bind("<Home>", lambda _e: _nav_scroll(lambda: self.scroll_to(0.0)))
+        win.bind("<End>", lambda _e: _nav_scroll(lambda: self.scroll_to(self._max_scroll)))
         win.protocol("WM_DELETE_WINDOW", self.overlay.close_menu)
 
         self._wheel_bind_id = win.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
@@ -1942,13 +1987,13 @@ class _MascotMenuPanel:
         y += self._px(18)
 
         sw_w, sw_h = self._px(30), self._px(17)
-        sw_on = _menu_switch_img(True, sw_w, sw_h)
-        sw_off = _menu_switch_img(False, sw_w, sw_h)
+        sw_on = _menu_switch_img(True, sw_w, sw_h, accent=self.overlay.accent)
+        sw_off = _menu_switch_img(False, sw_w, sw_h, accent=self.overlay.accent)
 
         toggles = [
             ("mic", "Microphone", "Listening" if not self.overlay.mic_muted else "Muted", not self.overlay.mic_muted, self.overlay.toggle_mic),
             ("speaker", "Spoken Replies", "Voice + Captions" if not self.overlay.muted else "Captions only", not self.overlay.muted, self.overlay.toggle_speaker),
-            ("live", "Live Screen", "0.5 FPS stream" if self.overlay.live else "On demand", bool(self.overlay.live), self.overlay.toggle_live),
+            ("live", "Live Screen", f"{self.overlay.fps:g} FPS stream" if self.overlay.live else "On demand", bool(self.overlay.live), self.overlay.toggle_live),
         ]
         card_h = self._px(44)
         for tid, title_t, sub_t, is_on, cb in toggles:
@@ -1971,8 +2016,8 @@ class _MascotMenuPanel:
 
         actions = [
             ("keys", "Update API Keys...", "Primary & Backup keys", self.overlay._open_key_setup, False),
+            ("settings", "Settings...", "Voice, FPS, accent, prompt", lambda: self.render_tab("settings"), False),
             ("reconnect", "Reconnect Session", "Restart voice & vision", self.overlay.reconnect_session, False),
-            ("about", "About Jarvis-Beta", "Credits & config paths", lambda: self.render_tab("about"), False),
             ("quit", "Quit Jarvis", "Close cleanly now", self.overlay.quit, True),
         ]
         act_h = self._px(42)
@@ -2028,15 +2073,15 @@ class _MascotMenuPanel:
 
         w, h = self.right_w, self.tabs_h
         img = Image.new("RGBA", (w, h), _MENU_RGBA["bg_content"])
-        x = self._px(14)
-        gap = self._px(7)
-        th = self._px(28)
+        x = self._px(12)
+        gap = self._px(5)
+        th = self._px(27)
         ty = (h - th) // 2
         self._tab_hits = []
 
         for tid, label in self.TABS:
-            t_mask = _ui_text_mask(label, self._px(10.0), weight=600, max_width=180)
-            tw = t_mask.width + self._px(20)
+            t_mask = _ui_text_mask(label, self._px(9.5), weight=600, max_width=150)
+            tw = t_mask.width + self._px(14)
             is_act = tid == self.active_tab
             is_hov = tid == self._hover_tab
             if is_act:
@@ -2055,7 +2100,7 @@ class _MascotMenuPanel:
             _draw_ui_text(
                 img,
                 (x + (tw - t_mask.width) // 2, ty + (th - t_mask.height) // 2),
-                label, self._px(10.0), fg, weight=600, max_width=180,
+                label, self._px(9.5), fg, weight=600, max_width=150,
             )
             self._tab_hits.append((x, ty, x + tw, ty + th, tid))
             x += tw + gap
@@ -2078,9 +2123,121 @@ class _MascotMenuPanel:
         if hit and hit[4] != self.active_tab:
             self.render_tab(hit[4])
 
+    def _sync_draft_from_widget(self) -> str:
+        if self._prompt_text is not None:
+            try:
+                if self._prompt_text.winfo_exists():
+                    val = self._prompt_text.get("1.0", "end-1c").replace("\r\n", "\n")
+                    self._draft_prompt = val
+                    return val
+            except Exception:
+                pass
+        return getattr(self, "_draft_prompt", "")
+
+    def _clear_prompt_widget(self) -> None:
+        if self._prompt_win_id is not None:
+            try:
+                self._view_canvas.delete(self._prompt_win_id)
+            except Exception:
+                pass
+            self._prompt_win_id = None
+        if self._prompt_text is not None:
+            try:
+                if self._prompt_text.winfo_exists():
+                    self._prompt_text.destroy()
+            except Exception:
+                pass
+            self._prompt_text = None
+
+    def _mount_prompt_widget(self, box: tuple[int, int, int, int], text_val: str) -> None:
+        self._clear_prompt_widget()
+        bx1, by1, bx2, by2 = box
+        pad_in = self._px(8)
+        tw = max(40, (bx2 - bx1) - pad_in * 2)
+        th = max(36, (by2 - by1) - pad_in * 2)
+        txt = tk.Text(
+            self._view_canvas,
+            bg="#111318",
+            fg="#f5f8ff",
+            insertbackground="#f5f8ff",
+            selectbackground="#2563eb",
+            selectforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            wrap="word",
+            font=("Segoe UI", 9),
+            undo=True,
+        )
+        txt.insert("1.0", text_val or "")
+        txt.bind("<Escape>", lambda _e: (self.overlay.close_menu(), "break")[1])
+        txt.bind("<Control-s>", lambda _e: (self._action_save_prompt(reconnect=None), "break")[1])
+        txt.bind("<Control-S>", lambda _e: (self._action_save_prompt(reconnect=None), "break")[1])
+        txt.bind("<KeyRelease>", lambda _e: self._sync_draft_from_widget())
+        txt.bind("<FocusOut>", lambda _e: self._sync_draft_from_widget())
+        self._prompt_text = txt
+        self._prompt_win_id = self._view_canvas.create_window(
+            bx1 + pad_in, by1 + pad_in, window=txt, width=tw, height=th, anchor="nw"
+        )
+
+    def _needs_session_reconnect(self, cfg: dict[str, object]) -> bool:
+        sv = str(cfg.get("voice") or "")
+        sp = str(cfg.get("custom_live_prompt") or "").strip()
+        cur_p = self._sync_draft_from_widget().strip()
+        return (
+            sv != getattr(self.overlay, "_session_voice", sv)
+            or sp != getattr(self.overlay, "_session_prompt", sp)
+            or cur_p != sp
+        )
+
+    def _action_save_prompt(self, reconnect: bool | None = None) -> None:
+        raw_txt = self._sync_draft_from_widget().strip()
+        saved = jarvis_config.save_ui_settings({"custom_live_prompt": raw_txt})
+        self.overlay.custom_live_prompt = str(saved["custom_live_prompt"])
+        self._draft_prompt = self.overlay.custom_live_prompt
+        self.overlay.args.custom_live_prompt = self.overlay.custom_live_prompt
+        should_reconn = self._needs_session_reconnect(saved) if reconnect is None else reconnect
+        if should_reconn:
+            self._settings_status_msg = "Saved settings & reconnecting Gemini Live..."
+            self.overlay._session_voice = str(saved["voice"])
+            self.overlay._session_prompt = str(saved["custom_live_prompt"])
+            self.render_tab("settings", preserve_scroll=True)
+            self.overlay.reconnect_session()
+        else:
+            self._settings_status_msg = "Settings saved ✓"
+            self.render_tab("settings", preserve_scroll=True)
+
+    def _action_clear_prompt(self) -> None:
+        self._draft_prompt = ""
+        saved = jarvis_config.save_ui_settings({"custom_live_prompt": ""})
+        self.overlay.custom_live_prompt = ""
+        self.overlay.args.custom_live_prompt = ""
+        self._settings_status_msg = "Custom prompt cleared (reconnect to apply to active call)."
+        self.render_tab("settings", preserve_scroll=True)
+
+    def _action_reset_defaults(self) -> None:
+        saved = jarvis_config.reset_ui_settings()
+        self._draft_prompt = str(saved["custom_live_prompt"])
+        self.overlay.apply_saved_settings(saved, reconnect_if_needed=False)
+        self._settings_status_msg = "Restored defaults ✓ (click Save & Reconnect if active)"
+        self.render_tab("settings", preserve_scroll=True)
+
+    def refresh_theme(self) -> None:
+        if self._closing or not self.is_alive():
+            return
+        self._tab_cache.clear()
+        self._render_header(force=True)
+        self._render_sidebar(force=True)
+        self._render_tabs(force=True)
+        if self.active_tab in ("settings", "about"):
+            self.render_tab(self.active_tab, preserve_scroll=True)
+        else:
+            self._prepare_scrollbar_thumbs()
+            self._update_scrollbar(force=True)
+
     # --- Concise, Airy Tab Surfaces (4x-AA Rounded Cards + 4x-GDI Smooth Text) ---
     def _build_tab_surface(self, tab_id: str) -> tuple[Image.Image, list[tuple[int, int, int, int, str, object]]]:
-        if tab_id in self._tab_cache:
+        if tab_id in self._tab_cache and tab_id not in ("about", "settings"):
             return self._tab_cache[tab_id]
 
         w = self.view_w
@@ -2094,6 +2251,8 @@ class _MascotMenuPanel:
         ops: list = []
         hits: list[tuple[int, int, int, int, str, object]] = []
         y = self._px(12)
+        self._pending_prompt_box = None
+        self._pending_prompt_val = ""
 
         def measure(txt: str, px: int, wt: int, mw: int) -> tuple[int, int]:
             m = _ui_text_mask(txt, px, weight=wt, max_width=mw)
@@ -2260,12 +2419,211 @@ class _MascotMenuPanel:
             ops.extend(sc_ops)
             y = sy + self._px(12)
 
+        elif tab_id == "settings":
+            cfg = jarvis_config.load_ui_settings()
+            cur_accent = str(cfg["accent"])
+            cur_fps = float(cfg["fps"])
+            cur_voice = str(cfg["voice"])
+            cur_speed = float(cfg["spoken_speed"])
+            reconn_needed = self._needs_session_reconnect(cfg)
+
+            status_txt = (
+                self._settings_status_msg
+                or (
+                    "Voice or Custom Prompt changed — click Save & Reconnect to apply to current call."
+                    if reconn_needed
+                    else f"Active: {cur_voice} • {cur_fps:g} FPS • {cur_speed:g}x speed • {jarvis_config.ACCENT_PRESETS[cur_accent]['label']}"
+                )
+            )
+            cy = y
+            sy = cy + inner_pad
+            _, sth = measure(status_txt, self.f_small, 600, inner_w)
+            h_end = sy + sth + inner_pad
+            ops.append((
+                "rect", (pad, cy, pad + cw, h_end), r_card,
+                _MENU_RGBA["accent_soft"], _MENU_RGBA["accent_border"], 28,
+            ))
+            ops.append(("text", pad + inner_pad, sy, status_txt, self.f_small, _MENU_RGB["accent_bright"], 600, inner_w))
+            y = h_end + self._px(11)
+
+            def draw_chip_grid(chips: list[tuple[str, str, bool, tuple[int, int, int] | None, object]], cols: int, row_h: int) -> None:
+                nonlocal y
+                gap_x = self._px(6)
+                gap_y = self._px(6)
+                chip_w = (inner_w - gap_x * (cols - 1)) // cols
+                rows_cnt = (len(chips) + cols - 1) // cols
+                cy_c = y
+                sy_c = cy_c + inner_pad
+                for idx, (cid, lbl, active_c, dot_rgb, cb) in enumerate(chips):
+                    r_idx = idx // cols
+                    c_idx = idx % cols
+                    bx = pad + inner_pad + c_idx * (chip_w + gap_x)
+                    by = sy_c + r_idx * (row_h + gap_y)
+                    fill = _MENU_RGBA["accent_soft"] if active_c else _MENU_RGBA["bg_pill"]
+                    bdr = _MENU_RGBA["accent_border"] if active_c else _MENU_RGBA["border"]
+                    fg = _MENU_RGB["fg_main"] if active_c else _MENU_RGB["fg_sec"]
+                    wt = 700 if active_c else 600
+                    ops.append(("rect", (bx, by, bx + chip_w, by + row_h), r_pill, fill, bdr, 22))
+                    if dot_rgb is not None:
+                        dot_r = max(4, self._px(4.5))
+                        dcx = bx + self._px(10) + dot_r
+                        dcy = by + row_h // 2
+                        ops.append(("dot", (dcx, dcy), dot_r, dot_rgb))
+                        tw, th = measure(lbl, self.f_small, wt, chip_w - self._px(26))
+                        tx = dcx + dot_r + self._px(7)
+                    else:
+                        tw, th = measure(lbl, self.f_small, wt, chip_w - self._px(8))
+                        tx = bx + (chip_w - tw) // 2
+                    ops.append(("text", tx, by + (row_h - th) // 2, lbl, self.f_small, fg, wt, chip_w - self._px(10)))
+                    hits.append((bx, by, bx + chip_w, by + row_h, cid, cb))
+                end_c = sy_c + rows_cnt * row_h + max(0, rows_cnt - 1) * gap_y + inner_pad
+                # Insert background card behind chips
+                ops.insert(len(ops) - sum(2 if c[3] is None else 3 for c in chips), ("rect", (pad, cy_c, pad + cw, end_c), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+                y = end_c + self._px(11)
+
+            # 1. Theme Accent
+            add_section_hdr("Theme Accent (Instant)")
+            accent_chips = [
+                (
+                    f"set_acc_{k}",
+                    meta["label"],
+                    cur_accent == k,
+                    meta["swatch"],
+                    (lambda ak=k: (self.overlay.set_accent(ak), self.render_tab("settings", preserve_scroll=True))),
+                )
+                for k, meta in jarvis_config.ACCENT_PRESETS.items()
+            ]
+            draw_chip_grid(accent_chips, cols=3, row_h=self._px(29))
+
+            # 2. Live Screen Vision FPS (0.1 - 2.0)
+            add_section_hdr(f"Live Screen Vision FPS  ({cur_fps:g} FPS • every {1.0 / cur_fps:.1f}s)")
+            fps_vals: list[tuple[str, str, bool, None, object]] = [
+                (
+                    "set_fps_dec",
+                    "- 0.1",
+                    False,
+                    None,
+                    (lambda: (self.overlay.set_fps(round(max(0.1, cur_fps - 0.1), 1)), self.render_tab("settings", preserve_scroll=True))),
+                )
+            ]
+            for fv in (0.25, 0.5, 1.0, 1.5, 2.0):
+                fps_vals.append((
+                    f"set_fps_{fv}",
+                    f"{fv:g}",
+                    abs(cur_fps - fv) < 0.03,
+                    None,
+                    (lambda val=fv: (self.overlay.set_fps(val), self.render_tab("settings", preserve_scroll=True))),
+                ))
+            fps_vals.append((
+                "set_fps_inc",
+                "+ 0.1",
+                False,
+                None,
+                (lambda: (self.overlay.set_fps(round(min(2.0, cur_fps + 0.1), 1)), self.render_tab("settings", preserve_scroll=True))),
+            ))
+            draw_chip_grid(fps_vals, cols=7, row_h=self._px(29))
+
+            # 3. Gemini Live Voice
+            voice_desc = dict(jarvis_config.VOICE_OPTIONS).get(cur_voice, "Custom voice")
+            add_section_hdr(f"Gemini Live Voice  ({cur_voice} — {voice_desc})")
+            voice_chips = [
+                (
+                    f"set_voice_{vname}",
+                    vname,
+                    cur_voice.lower() == vname.lower(),
+                    None,
+                    (lambda vn=vname: (self.overlay.set_voice(vn), self.render_tab("settings", preserve_scroll=True))),
+                )
+                for vname, _ in jarvis_config.VOICE_OPTIONS
+            ]
+            draw_chip_grid(voice_chips, cols=4, row_h=self._px(29))
+
+            # 4. Spoken Speed
+            add_section_hdr(f"Spoken Reply Speed  ({cur_speed:g}x pitch-preserved)")
+            speed_chips = [
+                (
+                    f"set_spd_{sv}",
+                    f"{sv:g}x",
+                    abs(cur_speed - sv) < 0.03,
+                    None,
+                    (lambda val=sv: (self.overlay.set_spoken_speed(val), self.render_tab("settings", preserve_scroll=True))),
+                )
+                for sv in (0.8, 0.9, 1.0, 1.15, 1.3, 1.5)
+            ]
+            draw_chip_grid(speed_chips, cols=6, row_h=self._px(29))
+
+            # 5. Startup Defaults
+            add_section_hdr("Startup Defaults (Saved for Next Launch)")
+            startup_rows = [
+                ("start_replies", "Start with Spoken Replies", "Speak replies aloud on launch (off = captions only)"),
+                ("start_mic_muted", "Start with Mic Muted", "Keep microphone muted until clicked"),
+                ("start_live_screen", "Start with Live Screen", "Stream desktop vision automatically at startup"),
+            ]
+            cy_s = y
+            sy_s = cy_s + inner_pad
+            row_h_s = self._px(40)
+            gap_r = self._px(6)
+            sw_w_s, sw_h_s = self._px(30), self._px(17)
+            sw_on_s = _menu_switch_img(True, sw_w_s, sw_h_s, accent=cur_accent)
+            sw_off_s = _menu_switch_img(False, sw_w_s, sw_h_s, accent=cur_accent)
+            row_ops: list = []
+            for idx, (skey, stitle, ssub) in enumerate(startup_rows):
+                ry = sy_s + idx * (row_h_s + gap_r)
+                is_on_s = bool(cfg.get(skey, False))
+                row_ops.append(("rect", (pad + inner_pad, ry, pad + cw - inner_pad, ry + row_h_s), r_pill, _MENU_RGBA["bg_pill"], _MENU_RGBA["border"], 18))
+                row_ops.append(("text", pad + inner_pad * 2, ry + self._px(5), stitle, self.f_small, _MENU_RGB["fg_main"], 600, inner_w - sw_w_s - self._px(28)))
+                row_ops.append(("text", pad + inner_pad * 2, ry + self._px(20), ssub, self.f_small, _MENU_RGB["fg_muted"], 400, inner_w - sw_w_s - self._px(28)))
+                row_ops.append(("img", (pad + cw - inner_pad * 2 - sw_w_s, ry + (row_h_s - sw_h_s) // 2), sw_on_s if is_on_s else sw_off_s))
+                hits.append((
+                    pad + inner_pad, ry, pad + cw - inner_pad, ry + row_h_s,
+                    f"set_tog_{skey}",
+                    (lambda k=skey, v=not is_on_s: (self.overlay.set_startup_flag(k, v), self.render_tab("settings", preserve_scroll=True))),
+                ))
+            end_s = sy_s + len(startup_rows) * row_h_s + (len(startup_rows) - 1) * gap_r + inner_pad
+            ops.append(("rect", (pad, cy_s, pad + cw, end_s), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+            ops.extend(row_ops)
+            y = end_s + self._px(11)
+
+            # 6. Modify Gemini Live (Custom Instructions)
+            add_section_hdr("Modify Gemini Live (Custom Instructions)")
+            cy_p = y
+            sy_p = cy_p + inner_pad
+            p_hint = "Type how Gemini Live should behave, reply, speak (e.g. concise Tenglish, coding assistant tone, extra safety rules):"
+            _, phh = measure(p_hint, self.f_small, 400, inner_w)
+            box_y1 = sy_p + phh + self._px(7)
+            box_h = self._px(92)
+            box_y2 = box_y1 + box_h
+            box_rect = (pad + inner_pad, box_y1, pad + cw - inner_pad, box_y2)
+            end_p = box_y2 + inner_pad
+            ops.append(("rect", (pad, cy_p, pad + cw, end_p), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+            ops.append(("text", pad + inner_pad, sy_p, p_hint, self.f_small, _MENU_RGB["fg_sec"], 400, inner_w))
+            ops.append(("rect", box_rect, r_pill, _MENU_RGBA["bg_code"], _MENU_RGBA["border_strong"], 10))
+            draft_val = self._draft_prompt
+            preview_txt = draft_val if draft_val.strip() else "(No custom Gemini Live instructions set)"
+            preview_col = _MENU_RGB["fg_main"] if draft_val.strip() else _MENU_RGB["fg_muted"]
+            ops.append(("text", box_rect[0] + self._px(8), box_rect[1] + self._px(8), preview_txt, self.f_small, preview_col, 400, inner_w - self._px(16)))
+            self._pending_prompt_box = box_rect
+            self._pending_prompt_val = draft_val
+            y = end_p + self._px(10)
+
+            save_lbl = "Save & Reconnect" if reconn_needed else "Save Prompt"
+            bx = pad
+            bw1 = add_cta_button(bx, y, save_lbl, True, "set_save", lambda: self._action_save_prompt(reconnect=None))
+            bx += bw1 + self._px(8)
+            bw2 = add_cta_button(bx, y, "Clear Prompt", False, "set_clear_prompt", self._action_clear_prompt)
+            bx += bw2 + self._px(8)
+            add_cta_button(bx, y, "Reset Defaults", False, "set_reset", self._action_reset_defaults)
+            y += self._px(34)
+
         else:  # about
+            cfg = jarvis_config.load_ui_settings()
             keys = jarvis_config.load_gemini_keys()
             dj = sys.modules.get("desktop_jarvis")
             model_name = getattr(self.overlay.args, "model", None) or (getattr(dj, "MODEL", None) if dj else None) or "gemini-4-live"
-            voice_name = (getattr(dj, "VOICE", None) if dj else None) or os.getenv("GEMINI_LIVE_VOICE", "Aoede")
-            fps_val = getattr(self.overlay.args, "fps", 0.5)
+            voice_name = str(cfg.get("voice") or os.getenv("GEMINI_LIVE_VOICE", "Aoede"))
+            fps_val = float(cfg.get("fps", 0.5))
+            speed_val = float(cfg.get("spoken_speed", 1.0))
+            acc_lbl = jarvis_config.ACCENT_PRESETS[str(cfg.get("accent", "ultramarine"))]["label"]
 
             cy = y
             sy = cy + inner_pad
@@ -2278,9 +2636,10 @@ class _MascotMenuPanel:
             y = h_end + self._px(9)
 
             rows = [
-                ("Model & Voice", f"{model_name}  •  Voice: {voice_name}  •  {fps_val} FPS"),
+                ("Model & Voice", f"{model_name}  •  Voice: {voice_name}  •  {fps_val:g} FPS  •  {speed_val:g}x speed"),
+                ("Theme & Prompt", f"Accent: {acc_lbl}  •  Custom prompt: {'Active' if cfg.get('custom_live_prompt') else 'Default'}"),
                 ("API Keys", f"{len(keys)} key{'s' if len(keys) != 1 else ''} active ({'Primary + Backup failover' if len(keys) > 1 else 'Primary only'})"),
-                ("Config File", str(jarvis_config.get_save_env_path())),
+                ("Settings & Env", f"{jarvis_config.get_settings_path()}\n{jarvis_config.get_save_env_path()}"),
                 ("Safety", 'Say "Stop" to abort queue, "Quit Jarvis" to exit, or cursor to top-left (0, 0).'),
             ]
             cy = y
@@ -2309,20 +2668,35 @@ class _MascotMenuPanel:
             if op[0] == "rect":
                 _, box, rad, fill_rgba, bdr_rgba, sheen = op
                 _draw_rounded_card(surface, box, rad, fill_rgba, bdr_rgba, top_sheen_a=sheen)
+            elif op[0] == "dot":
+                _, (dcx, dcy), dr, drgb = op
+                dot_sz = max(4, round(dr * 2))
+                dot_img = _menu_dot_img(drgb, dot_sz)
+                surface.alpha_composite(dot_img, (round(dcx - dot_sz / 2), round(dcy - dot_sz / 2)))
+            elif op[0] == "img":
+                _, (ix, iy), pil_im = op
+                surface.alpha_composite(pil_im, (ix, iy))
             else:
                 _, tx, ty, txt, fpx, rgb, wt, mw = op
                 _draw_ui_text(surface, (tx, ty), txt, fpx, rgb, weight=wt, max_width=mw)
 
         final_surface = surface.convert("RGB")
-        if tab_id != "about":
+        if tab_id not in ("about", "settings"):
             self._tab_cache[tab_id] = (final_surface, hits)
         return final_surface, hits
 
-    def render_tab(self, tab_id: str) -> None:
+    def render_tab(self, tab_id: str, preserve_scroll: bool = False) -> None:
         if self._closing or not self.is_alive():
             return
         if not any(t[0] == tab_id for t in self.TABS):
             tab_id = "how_to"
+        if self.active_tab == "settings":
+            self._sync_draft_from_widget()
+        else:
+            self._draft_prompt = str(jarvis_config.load_ui_settings().get("custom_live_prompt", "") or "")
+        if tab_id != "settings":
+            self._settings_status_msg = ""
+        prev_scroll = self._scroll_y if preserve_scroll else 0.0
         self.active_tab = tab_id
         self._hover_view = None
         if self._scroll_after_id is not None:
@@ -2337,13 +2711,18 @@ class _MascotMenuPanel:
         self._view_hits = hits
         self._total_scroll_h = float(surface.height)
         self._max_scroll = float(max(0, surface.height - self.view_h))
-        self._scroll_y = 0.0
-        self._scroll_target = 0.0
+        clamped_y = max(0.0, min(self._max_scroll, prev_scroll))
+        self._scroll_y = clamped_y
+        self._scroll_target = clamped_y
         self._view_pil = surface
         self._view_photo = ImageTk.PhotoImage(surface)
         self._view_canvas.configure(scrollregion=(0, 0, self.view_w, surface.height))
         self._view_canvas.itemconfigure(self._tab_img_id, image=self._view_photo)
-        self._view_canvas.yview_moveto(0.0)
+        if tab_id == "settings" and getattr(self, "_pending_prompt_box", None) is not None:
+            self._mount_prompt_widget(self._pending_prompt_box, self._pending_prompt_val)
+        else:
+            self._clear_prompt_widget()
+        self._view_canvas.yview_moveto((clamped_y / self._total_scroll_h) if self._total_scroll_h > 0 else 0.0)
         self._view_canvas.itemconfigure(self._view_hov_id, image="")
         self._prepare_scrollbar_thumbs()
         self._update_scrollbar(force=True)
@@ -2407,6 +2786,12 @@ class _MascotMenuPanel:
             widget = event.widget
             if widget is None or widget.winfo_toplevel() is not self.win:
                 return
+            if self._prompt_text is not None and widget is self._prompt_text:
+                try:
+                    if self._prompt_text.yview() != (0.0, 1.0):
+                        return
+                except Exception:
+                    pass
             step = -(float(event.delta) / 120.0) * self._px(58)
             self.scroll_by(step)
         except Exception:
@@ -2436,7 +2821,8 @@ class _MascotMenuPanel:
         pad_x = max(2, self._px(2))
         tw = max(4, w - pad_x * 2)
         r = max(2, tw // 2)
-        for attr, col in (("_sb_thumb_idle", (66, 74, 92, 255)), ("_sb_thumb_hover", (96, 138, 224, 255))):
+        sb_hover_col = _get_accent_preset(self.overlay.accent)["sb_hover"]
+        for attr, col in (("_sb_thumb_idle", (66, 74, 92, 255)), ("_sb_thumb_hover", sb_hover_col)):
             im = Image.new("RGBA", (w, th), _MENU_RGBA["bg_content"])
             _draw_rounded_card(im, (pad_x, 0, w - pad_x, th), r, col)
             if attr == "_sb_thumb_idle":
@@ -2508,7 +2894,7 @@ class _MascotMenuPanel:
         x1, y1, x2, y2 = box
         bw, bh = x2 - x1, y2 - y1
         ov = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
-        is_primary = bid in ("cta_features", "cta_keys")
+        is_primary = bid in ("cta_features", "cta_keys", "set_save")
         fill = _MENU_RGBA["accent_hover"] if is_primary else _MENU_RGBA["bg_pill_hover"]
         bdr = _MENU_RGBA["accent_border"] if is_primary else _MENU_RGBA["border_strong"]
         _draw_rounded_card(ov, (0, 0, bw, bh), self._px(7), (*fill[:3], 115), bdr)
@@ -2525,6 +2911,10 @@ class _MascotMenuPanel:
             self._set_view_hover(None)
 
     def _on_view_click(self, event) -> None:
+        try:
+            self._view_canvas.focus_set()
+        except Exception:
+            pass
         doc_y = self._view_canvas.canvasy(event.y)
         hit = self._hit_in_list(self._view_hits, event.x, doc_y)
         if hit:
@@ -2546,7 +2936,15 @@ class Overlay:
         self._restart_session = False
         self.live = args.live_screen
         self.muted = not getattr(args, "replies", False)
-        self.mic_muted = False
+        _cfg_init = jarvis_config.load_ui_settings()
+        self.mic_muted = bool(getattr(args, "mic_muted", _cfg_init["start_mic_muted"]))
+        self.fps = float(getattr(args, "fps", _cfg_init["fps"]))
+        self.voice = str(getattr(args, "voice", _cfg_init["voice"]))
+        self.spoken_speed = float(getattr(args, "spoken_speed", _cfg_init["spoken_speed"]))
+        self.accent = _apply_menu_accent(str(getattr(args, "accent", _cfg_init["accent"])))
+        self.custom_live_prompt = str(getattr(args, "custom_live_prompt", _cfg_init["custom_live_prompt"]))
+        self._session_voice = self.voice
+        self._session_prompt = self.custom_live_prompt
         self.expanded = False
         self.menu_open = False
         self._menu_panel = None
@@ -2614,7 +3012,7 @@ class Overlay:
             _halo_faded_1x("#040406", False, fq)
             _halo_faded_1x("#ffffff", True, fq)
         for st in ("", "Listening"):
-            _wings_1x(st, self.live, self.muted, self.mic_muted, None, "center")
+            _wings_1x(st, self.live, self.muted, self.mic_muted, None, "center", accent=self.accent)
         for hx, act in (("#040406", False), ("#d0d4dc", False), ("#ffffff", True)):
             _halo_premul(hx, act, False)
             _halo_premul(hx, act, True)
@@ -2807,9 +3205,78 @@ class Overlay:
         if self._menu_panel is not None and self._menu_panel.is_alive():
             self._menu_panel.sync_live_state(force=True)
 
+    def set_accent(self, accent_name: str, save: bool = True) -> None:
+        key = _apply_menu_accent(accent_name)
+        self.accent = key
+        self.args.accent = key
+        if save:
+            jarvis_config.save_ui_settings({"accent": key})
+        self.last_frame = None
+        self.draw(self.session.state if self.session else "")
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel.refresh_theme()
+
+    def set_fps(self, fps_val: float, save: bool = True) -> None:
+        clamped = round(max(0.1, min(2.0, float(fps_val))), 2)
+        self.fps = clamped
+        self.args.fps = clamped
+        dj = sys.modules.get("desktop_jarvis")
+        if dj is not None and hasattr(dj, "set_live_fps"):
+            dj.set_live_fps(clamped)
+        if save:
+            jarvis_config.save_ui_settings({"fps": clamped})
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel.sync_live_state(force=True)
+
+    def set_voice(self, voice_name: str, save: bool = True) -> None:
+        saved = jarvis_config.save_ui_settings({"voice": voice_name}) if save else {"voice": voice_name}
+        v = str(saved["voice"])
+        self.voice = v
+        self.args.voice = v
+        os.environ["GEMINI_LIVE_VOICE"] = v
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel._settings_status_msg = f"Selected voice '{v}' — click Save & Reconnect to apply."
+            self._menu_panel.sync_live_state(force=True)
+
+    def set_spoken_speed(self, speed_val: float, save: bool = True) -> None:
+        clamped = round(max(0.75, min(1.50, float(speed_val))), 2)
+        self.spoken_speed = clamped
+        self.args.spoken_speed = clamped
+        dj = sys.modules.get("desktop_jarvis")
+        if dj is not None and hasattr(dj, "set_spoken_speed"):
+            dj.set_spoken_speed(clamped)
+        if self.session is not None and self.session._player is not None and hasattr(self.session._player, "set_speed"):
+            self.session._player.set_speed(clamped)
+        if save:
+            jarvis_config.save_ui_settings({"spoken_speed": clamped})
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel._settings_status_msg = f"Spoken speed set to {clamped:g}x (live)."
+            self._menu_panel.sync_live_state(force=True)
+
+    def set_startup_flag(self, key: str, value: bool) -> None:
+        if key not in ("start_replies", "start_mic_muted", "start_live_screen"):
+            return
+        jarvis_config.save_ui_settings({key: bool(value)})
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel._settings_status_msg = "Startup default saved ✓"
+
+    def apply_saved_settings(self, cfg: dict[str, object], reconnect_if_needed: bool = False) -> None:
+        self.set_accent(str(cfg.get("accent", "ultramarine")), save=False)
+        self.set_fps(float(cfg.get("fps", 0.5)), save=False)
+        self.set_spoken_speed(float(cfg.get("spoken_speed", 1.0)), save=False)
+        self.voice = str(cfg.get("voice", "Aoede"))
+        self.args.voice = self.voice
+        self.custom_live_prompt = str(cfg.get("custom_live_prompt", ""))
+        self.args.custom_live_prompt = self.custom_live_prompt
+        os.environ["GEMINI_LIVE_VOICE"] = self.voice
+        if reconnect_if_needed:
+            self.reconnect_session()
+
     def reconnect_session(self):
         if self.closing:
             return
+        self._session_voice = self.voice
+        self._session_prompt = self.custom_live_prompt
         if self.worker and self.worker.is_alive() and self.session:
             self._restart_session = True
             self.session.stop.set()
@@ -2906,6 +3373,8 @@ class Overlay:
         self.vis_width = EXPANDED_WIDTH if expanded else WIDTH
 
     def start(self):
+        self._session_voice = self.voice
+        self._session_prompt = self.custom_live_prompt
         try:
             session = self.session = self.session_factory(self.live, muted=self.muted, mic_muted=self.mic_muted)
         except TypeError:
@@ -3068,7 +3537,7 @@ class Overlay:
         frame = render_frame(
             EXPANDED_WIDTH, state, self.live, self.muted, self.mic_muted,
             self.hover_btn, progress=ease, bounce_y=self._bounce_y, blink=blink, implode=implode,
-            layout=self.layout, menu_open=self.menu_open,
+            layout=self.layout, menu_open=self.menu_open, accent=self.accent,
         )
         self._last_frame_img = frame
         layered_window.present(self.hwnd, frame, self.left, self.top)
@@ -3388,8 +3857,8 @@ async def run_session(session: Session, args):
     orig_input_stream = desktop_jarvis.sd.RawInputStream
 
     class OverlayAudioPlayer(orig_player_cls):
-        def __init__(self):
-            super().__init__()
+        def __init__(self, *p_args, **p_kwargs):
+            super().__init__(*p_args, **p_kwargs)
             session._player = self
 
         def push(self, pcm: bytes):
@@ -3443,6 +3912,10 @@ async def run_session(session: Session, args):
 
     async def run_main():
         import inspect
+        if hasattr(desktop_jarvis, "set_live_fps"):
+            desktop_jarvis.set_live_fps(args.fps)
+        if hasattr(desktop_jarvis, "set_spoken_speed"):
+            desktop_jarvis.set_spoken_speed(getattr(args, "spoken_speed", 1.0))
         kw = dict(live_screen=session.share.is_set(), fps=args.fps, model=args.model)
         params = inspect.signature(desktop_jarvis.main).parameters.values()
         if any(p.name == "on_reply" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params):

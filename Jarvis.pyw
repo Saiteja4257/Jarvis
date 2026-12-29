@@ -58,6 +58,7 @@ def launch():
 
     if not args.model:
         args.model = os.getenv("GEMINI_LIVE_MODEL", desktop_jarvis.MODEL).strip() or desktop_jarvis.MODEL
+    jarvis_config.apply_startup_settings(args)
 
     ui = Overlay(args, Session, run_session)
     ui.start()
