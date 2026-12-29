@@ -35,7 +35,9 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 - **Confirmation-Gated Downloads Cleanup (`organize_downloads`):** Scans loose top-level files in `Downloads` (preserving subfolders and `.crdownload`/`.part`/`.tmp` partial downloads) into `PDFs/`, `Images/`, `Archives/`, `Documents/`, `Videos/`, `Audio/`, and `Installers/`. Strictly requires `action='preview'` before `action='apply'` with `confirm=True`, handles filename collisions (`name (1).ext`), and supports `action='undo'`.
 
 ### 5. Fast WhatsApp File Sending & Autonomous Monitors (`manage_monitors`, `send_file_whatsapp`)
-- **Zero-Lag WhatsApp File Send (`send_file_whatsapp`):** Finds the local file on disk, focuses WhatsApp (Desktop window or browser tab) + the target contact, attaches via Win32 `CF_HDROP` clipboard paste (`Ctrl+V`) into attachment preview (with native `#32770` `Attach -> Document` fallback), and clicks `Send` in one step.
+- **Fast WhatsApp File Sending, Deletion & Auto-Responder (`manage_monitors`, `send_file_whatsapp`, `delete_chat_message`):**
+  - **Zero-Lag WhatsApp File Send (`send_file_whatsapp`):** Finds the local file on disk, focuses WhatsApp (Desktop window or browser tab) + the target contact, attaches via Win32 `CF_HDROP` clipboard paste (`Ctrl+V`) into attachment preview (with native `#32770` `Attach -> Document` fallback), and clicks `Send` in one step.
+  - **Direct Message / Media Deletion (`delete_chat_message`):** Locates the exact message/photo/file bubble via UIA row bounds, hovers to click `Open message options` (with bubble context-menu fallback), selects `Delete`, and confirms `Delete for everyone` / `Delete for me` automatically in one call.
 - **Auto Disk Lookup on WhatsApp File Requests:** When monitoring WhatsApp (`watch_type='whatsapp_chat'`, `then_type='auto_reply'` or `'auto_send_file'`), incoming messages requesting a file (e.g., `"Send me the agentic trading pdf"`, `"Bhai resume bhej na"`) automatically match and send the requested non-sensitive disk file cleanly, asking for clarification if multiple distinct files match.
 - **Conditional Background Monitors (`If X -> Do Y`):** Supports continuous or one-shot rules across `whatsapp_chat` (contextual AI replies + call/system notice filtering), `window_title` (app/video/tab open or close), `ui_element` (e.g., `Skip Ad`), `screen_text` (UIA + OCR), `screen_visual` (AI visual condition checks), and `screen_change`.
 
@@ -129,7 +131,7 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 ## Built-in Tools
 
-`open_app`, `list_open_windows`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `organize_downloads`, `send_file_whatsapp`, `execute_goal`, and `quit_jarvis`.
+`open_app`, `list_open_windows`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `organize_downloads`, `send_file_whatsapp`, `delete_chat_message`, `execute_goal`, and `quit_jarvis`.
 
 ---
 

@@ -13,6 +13,7 @@ binaries = []
 hiddenimports = [
     "jarvis_config",
     "disk_assistant",
+    "system_controls",
     "layered_window",
     "overlay",
     "desktop_jarvis",

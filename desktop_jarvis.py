@@ -41,6 +41,7 @@ from PIL import Image, ImageGrab
 
 import jarvis_config
 import disk_assistant
+import system_controls
 
 jarvis_config.apply_env_defaults()
 
@@ -514,6 +515,42 @@ TOOLS = [
                 },
             },
             {
+                "name": "delete_chat_message",
+                "description": (
+                    "Directly delete or unsend a message, photo, or file in the active WhatsApp (or chat) conversation in one step. "
+                    "Hovers/focuses the exact target bubble (newest matching text, photo/media, or last sent message), opens its options menu, "
+                    "clicks Delete, and confirms Delete for everyone (or Delete for me)."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "message_query": {"type": "STRING", "description": "Exact message text user asked to delete (preserve exact wording like 'hello' without swapping to 'hi'), filename, 'photo'/'that photo', or leave empty for your latest sent message."},
+                        "contact": {"type": "STRING", "description": "Optional WhatsApp contact/chat name (omit if already inside the target chat)."},
+                        "for_everyone": {"type": "BOOLEAN", "description": "True (default) to choose 'Delete for everyone' when available; False for 'Delete for me'."},
+                    },
+                },
+            },
+            {
+                "name": "system_control",
+                "description": (
+                    "Direct Windows OS controls and live system telemetry WITHOUT opening Windows Settings UI or Snipping Tool: "
+                    "screen brightness ('brightness'), battery level/charging ('battery'), CPU & RAM usage ('cpu_ram'), full system status ('get_status'), "
+                    "Wi-Fi radio toggle/status ('wifi'), Dark/Light Mode ('dark_mode'), Lock PC ('lock_pc'), and instant screenshot save to Pictures/Desktop/Downloads ('screenshot'). "
+                    "For 'Lower/set brightness to X%', ALWAYS use action='brightness', mode='set', value=X; use mode='up'/'down' only for relative step changes."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: 'brightness', 'battery', 'cpu_ram', 'get_status', 'wifi', 'dark_mode', 'lock_pc', 'screenshot'."},
+                        "mode": {"type": "STRING", "description": "Optional mode: 'get', 'set', 'on', 'off', 'toggle', 'up', 'down', 'max', 'min' (defaults to 'set' when brightness value is given, 'get' for status, 'toggle' for dark_mode if omitted)."},
+                        "value": {"type": "INTEGER", "description": "Optional brightness percentage (0 to 100) or step size."},
+                        "folder": {"type": "STRING", "description": "Optional destination folder for screenshot: 'Pictures' (default), 'Screenshots', 'Desktop', 'Downloads', or 'Documents'."},
+                        "filename": {"type": "STRING", "description": "Optional filename for screenshot (e.g. 'notes.png')."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
                 "name": "quit_jarvis",
                 "description": (
                     "Terminate and close Jarvis completely when the user asks you to quit, exit, shut down, or terminate yourself."
@@ -544,7 +581,8 @@ SYSTEM_INSTRUCTION = (
     "7. MESSAGE DICTATION & TENGLISH: When typing messages into WhatsApp or any chat, type the user's words verbatim (do NOT paraphrase). NEVER type the user's meta-instruction verbatim as a message (e.g. 'reply to him', 'tell him what I said', 'ippudu ... nenu cheppindi cheppu', 'send a relevant reply') — send the actual intended message, or ask once what to say if none was given. If the user speaks Telugu, transliterate it into English/Roman letters (Tenglish, e.g. 'Baane extralu chesthunnav') by default, unless they explicitly ask for Telugu script.\n"
     "8. SEARCH, CHAT & ITEM NAVIGATION (ALL APPS): Works across WhatsApp Web, LinkedIn Messaging, Instagram DMs, Telegram, Discord, Slack, Teams, Gmail, Spotify, File Explorer, and any app/site with a list or search bar. On WhatsApp Web, left-rail buttons are `'Chats'`, `'Status'`/`'Updates'`, `'Calls'`, `'Channels'`, `'Meta AI'`. Distinguish OPEN/GO TO vs SEARCH-ONLY carefully: (a) When asked to OPEN, GO TO, SWITCH TO, PLAY, or MESSAGE a specific chat, contact, channel, song, folder, or item (`'Go to Shashank chat'`, `'Open Vinay chat'`, `'Go to Pardha Kalyan chat'`, `'Message ...'`; for `'my number'`/`'myself'` in chat apps, target `'You'`): ONLY if that exact item/chat is ALREADY clearly visible on screen in the list, click it directly (`click_ui_element(name=name)`). Otherwise (whenever it is NOT clearly visible on screen, or an earlier search/filter or another chat is open), ALWAYS click that app/page's search input box FIRST (`'Search or start a new chat'` on WhatsApp, `'Search messages'`/`'Search'` on other apps — NEVER click `'Chats'`, `'New chat'`, `'End icon button'`, `'✕'`, or the browser `'Address and search bar'`): clicking the search input automatically clears any previous search query and focuses it cleanly. Then call `type_text` ONCE (`press_enter=False` for live-filtering chat/sidebar search boxes like WhatsApp, LinkedIn Messaging, Instagram DMs, Slack, Teams; `press_enter=True` where results require submitting), inspect the returned screenshot in the NEXT step of this same turn, and IMMEDIATELY play/open the matching result in this same turn (on Spotify/media apps: if the requested song is ALREADY visible on screen, click `'Play <title>'` directly without re-searching; after searching, always play the Top Result / first matching song `matching_play_buttons[0]` via `'Play <title>'` `Button` or track row rather than plain song-title `Hyperlink` text with `index=1`; on chats/folders/lists, click the exact matching result row `click_ui_element(name=name)` — NEVER click a completely different person's name like `'Akshay'` when the user asked for `'Akash'`; if the requested name is not in results, tell the user it was not found). Only click `'Type a message'`/`'Write a message'` ONCE to focus the compose box AFTER the target chat is open; once that chat's compose box has been focused and used for a reply, it stays focused—call `type_text(..., press_enter=True)` directly for follow-up replies in the same open chat instead of re-clicking `'Type a message'` every time (only click `'Type a message'` again if switching chats or if `type_text` reports `input_not_focused`). (b) When ONLY asked to SEARCH or FIND (`'Search for Vinay'`, `'Find ...'` without asking to open/play/message): click the search bar (auto-clearing old text), call `type_text` once, and STOP there with the results visible WITHOUT clicking or opening any item/chat (do NOT click `'End icon button'` or `'Search'` again).\n"
     "9. AUTONOMOUS CONDITIONAL MONITORING ('if X happens, do Y' / 'when I open X, do Y'): NEVER execute the THEN-action immediately when the user states a conditional rule ('if I open Deadpool video, open WhatsApp', 'when he sends any message, reply', 'whenever Skip Ad appears, click it', 'as soon as Notepad closes, tell me', 'if anyone asks for a file in WhatsApp, access my disk and send it') — ALWAYS call `manage_monitors(action='start', ...)` FIRST and wait for the trigger! Choose the right `watch_type`: `window_title` whenever watching whether a video, page, tab, or app opens/closes/switches (`'if I open Deadpool video'` -> `watch_type='window_title'`, NOT `ui_element` on a homepage thumbnail; `'when Notepad closes'` -> `watch_type='window_title'`, `negate=True`); `whatsapp_chat` + `then_type='auto_reply'` (or `'auto_send_file'`) + `once=False` for WhatsApp replies & automatic disk-file sharing (ALWAYS omit `reply_text` and pass only `then_instruction` so Jarvis reads every message, replies uniquely, OR finds & sends any requested disk file immediately; optional `target` filters a friend, or omit `target` to watch active/unread WhatsApp chats; optional `condition` filters specific trigger words); `ui_element` for buttons/controls (`'Skip Ad'`, `'Book Now'`); `screen_text` for visible or OCR text (`'Download complete'`, `'Sold Out'`); `screen_visual` for complex visual/semantic conditions (`'two people start fighting'`, `'red error popup appears'`, `'video finishes'`); `screen_change` for any visual/title change. Pass `reply_text` as ONLY the clean target name for `open_app`/`close_window`/`click_ui`/`hotkey` (e.g. `reply_text='whatsapp'`, NOT `'open WhatsApp'`), and use `then_type='agent_task'` (or `'notify_ai'`) for multi-step/compound actions ('open WhatsApp and tell Shashank hi', 'pause video and open Notepad'). Use `manage_monitors(action='list'/'stop'/'stop_all')` when asked what is monitored or to stop monitoring.\n"
-    "10. QUICK DISK FILES, CONFIRMATION-GATED DOWNLOADS CLEANUP & FAST WHATSAPP FILE SEND: For requests like 'Open the PDF I downloaded today' or 'Find my resume file and open it', call `find_disk_files(...)` immediately (`open_first=true` when asked to open). For 'Clean up/organize Downloads', ALWAYS call `organize_downloads(action='preview')` FIRST, report exact folder counts, and wait for user confirmation before calling `organize_downloads(action='apply', confirm=True)`. When asked to send a local file to someone on WhatsApp right now ('Send my resume PDF to Shashank on WhatsApp'), call `send_file_whatsapp(...)` directly instead of manually browsing folders!\n"
+    "10. QUICK DISK FILES, CONFIRMATION-GATED DOWNLOADS CLEANUP & FAST WHATSAPP FILE SEND: For requests like 'Open the PDF I downloaded today' or 'Find my resume file and open it', call `find_disk_files(...)` immediately (`open_first=true` when asked to open). For 'Clean up/organize Downloads', ALWAYS call `organize_downloads(action='preview')` FIRST, report exact folder counts, and wait for user confirmation before calling `organize_downloads(action='apply', confirm=True)`. When asked to send a local file to someone on WhatsApp right now ('Send my resume PDF to Shashank on WhatsApp'), call `send_file_whatsapp(...)` directly instead of manually browsing folders! When asked to delete or unsend a message, photo, or file in WhatsApp or an active chat ('Delete the cave photo', 'Delete my last message', 'Delete for everyone'), ALWAYS call `delete_chat_message(...)` directly on the first step instead of guessing right-click coordinates or menu clicks.\n"
+    "11. OS SYSTEM CONTROLS WITHOUT SETTINGS UI: NEVER open Windows Settings (`open_app('settings')`), Snipping Tool, or Action Center for screen brightness, battery level, CPU/RAM usage, Wi-Fi on/off/status, Dark/Light Mode, Lock PC, or saving screenshots — ALWAYS call `system_control(...)` directly instead! Examples: 'Lower brightness to 40%' -> `system_control(action='brightness', mode='set', value=40)`; 'How much battery is left?' -> `system_control(action='battery')`; 'Check CPU and RAM' -> `system_control(action='cpu_ram')`; 'Turn on/off Dark Mode' -> `system_control(action='dark_mode', mode='on'/'off')`; 'Turn off Wi-Fi' -> `system_control(action='wifi', mode='off')`; 'Lock my PC' -> `system_control(action='lock_pc')`; 'Take a screenshot and save to Pictures' -> `system_control(action='screenshot', folder='Pictures')`.\n"
     "Never guess or fabricate anything you cannot clearly see or read."
 )
 
@@ -7494,6 +7532,709 @@ def _try_handle_wa_monitor_file_request(rule: dict, evt: dict) -> dict | None:
     return None
 
 
+_WA_FAST_QUERY_HINT: tuple[str, bool] | None = None
+
+
+def _inspect_wa_message_bubbles(scope: str = "active") -> tuple[list[dict], int, int, int]:
+    """Extract visible WhatsApp message rows with window-relative sizing, inner bubble boxes, media flags, and ownership."""
+    sw, sh = pyautogui.size()
+    pane_x = int(sw * 0.43)
+    bubbles: list[dict] = []
+    fast_hint = _WA_FAST_QUERY_HINT
+    try:
+        with auto.UIAutomationInitializerInThread():
+            import uiautomation.uiautomation as _u
+
+            root = _uia_root(scope)
+            if not root or not root.Exists(0, 0):
+                return bubbles, pane_x, sw, sh
+            sr = _browser_document_root(root) or root
+            raw_sr = getattr(sr, "Element", None)
+            if raw_sr is None:
+                return bubbles, pane_x, sw, sh
+
+            # Derive pane geometry from the actual window/document bounds so resized or split windows work cleanly.
+            win_l, win_t, win_r, win_b = 0, 0, sw, sh
+            try:
+                sr_rc = sr.BoundingRectangle or root.BoundingRectangle
+                if sr_rc and (sr_rc.right - sr_rc.left) >= 200 and (sr_rc.bottom - sr_rc.top) >= 200:
+                    win_l = max(0, int(sr_rc.left))
+                    win_t = max(0, int(sr_rc.top))
+                    win_r = min(sw, int(sr_rc.right))
+                    win_b = min(sh, int(sr_rc.bottom))
+            except Exception:
+                pass
+            win_w = max(200, win_r - win_l)
+            win_h = max(200, win_b - win_t)
+            pane_x = win_l + int(win_w * 0.43)
+
+            uia = _u._AutomationClient.instance().IUIAutomation
+            cond = uia.CreateOrConditionFromArray([
+                uia.CreatePropertyCondition(_u.PropertyId.ControlTypeProperty, _u.ControlType.DataItemControl),
+                uia.CreatePropertyCondition(_u.PropertyId.ControlTypeProperty, _u.ControlType.EditControl),
+                uia.CreatePropertyCondition(_u.PropertyId.ControlTypeProperty, _u.ControlType.ButtonControl),
+            ])
+            cr = uia.CreateCacheRequest()
+            cr.AddProperty(_u.PropertyId.NameProperty)
+            cr.AddProperty(_u.PropertyId.ControlTypeProperty)
+            cr.AddProperty(_u.PropertyId.BoundingRectangleProperty)
+            cr.AddProperty(_u.PropertyId.IsOffscreenProperty)
+            arr = raw_sr.FindAllBuildCache(4, cond, cr)
+
+            compose_left = None
+            compose_right = None
+            compose_top = None
+            header_left = None
+            raw_data_rows = []
+            for i in range(arr.Length if arr else 0):
+                try:
+                    el = arr.GetElement(i)
+                    if el.CachedIsOffscreen:
+                        continue
+                    rc = el.CachedBoundingRectangle
+                    if not rc or (rc.right - rc.left) <= 2 or (rc.bottom - rc.top) <= 2:
+                        continue
+                    ct = el.CachedControlType
+                    cn = (el.CachedName or "").strip()
+                    low_cn = cn.lower()
+                except Exception:
+                    continue
+                if ct == _u.ControlType.EditControl and any(w in low_cn for w in ("type a message", "write a message")):
+                    compose_left, compose_right, compose_top = int(rc.left), int(rc.right), int(rc.top)
+                elif ct == _u.ControlType.ButtonControl and low_cn.startswith("contact info "):
+                    header_left = int(rc.left)
+                elif ct == _u.ControlType.DataItemControl:
+                    raw_data_rows.append((int(rc.left), int(rc.right), int(rc.top), int(rc.bottom), el))
+
+            if header_left is not None and header_left >= win_l + 30:
+                pane_x = header_left
+            elif compose_left is not None:
+                pane_x = max(win_l + 20, compose_left - max(90, int(win_w * 0.09)))
+            else:
+                pane_x = win_l + int(win_w * 0.43)
+            min_row_w = max(160, int(win_w * 0.24))
+            min_row_top = win_t + int(win_h * 0.08)
+            max_row_bot = (compose_top - 4) if compose_top is not None else (win_b - max(52, int(win_h * 0.06)))
+            chat_rows = [
+                (t_v, b_v, l_v, r_v, el_v)
+                for l_v, r_v, t_v, b_v, el_v in raw_data_rows
+                if l_v >= pane_x - 24 and (r_v - l_v) >= min_row_w and t_v >= min_row_top and b_v <= max_row_bot
+            ]
+            chat_rows.sort(key=lambda x: x[0])
+            pane_w = max(160, win_r - pane_x)
+            _time_only_re = re.compile(r"^(?:today|yesterday|\d{1,2}:\d{2}(?:\s*(?:am|pm))?|\d{1,2}/\d{1,2}/\d{2,4})$")
+            recent_rows = chat_rows[-14:]
+            iter_rows = list(reversed(recent_rows)) if fast_hint is not None else recent_rows
+
+            for top_v, bot_v, l_v, r_v, row_el in iter_rows:
+                row_ctrl = auto.Control.CreateControlFromElement(row_el)
+                is_out = False
+                has_media = False
+                texts: list[str] = []
+                labels: list[str] = []
+                inner_rects: list[tuple[int, int, int, int]] = []
+                q = [(row_ctrl, 0)]
+                while q:
+                    c, d = q.pop(0)
+                    try:
+                        ct_n = c.ControlTypeName
+                        nm = (c.Name or "").strip()
+                        low_nm = nm.lower()
+                        rc_c = c.BoundingRectangle
+                    except Exception:
+                        continue
+                    w_c = (int(rc_c.right) - int(rc_c.left)) if rc_c else 0
+                    h_c = (int(rc_c.bottom) - int(rc_c.top)) if rc_c else 0
+                    if rc_c and w_c >= 18 and h_c >= 14 and not (w_c >= (r_v - l_v - 18) and ct_n == "DataItemControl"):
+                        if not any(x in low_nm for x in ("forward media", "react", "open message options")):
+                            inner_rects.append((int(rc_c.left), int(rc_c.top), int(rc_c.right), int(rc_c.bottom)))
+                    if ct_n == "ImageControl":
+                        if any(k in low_nm for k in ("read", "dblcheck", "check", "delivered", "sent")):
+                            is_out = True
+                        if w_c >= 55 and h_c >= 55:
+                            has_media = True
+                    elif ct_n == "ButtonControl" and nm:
+                        if any(k in low_nm for k in (" read", " delivered", " sent", " pending")):
+                            is_out = True
+                        if any(k in low_nm for k in ("open picture", "forward media", "download", "play video", "media")):
+                            has_media = True
+                        if low_nm not in ("react", "react to message", "open message options"):
+                            labels.append(nm)
+                    elif ct_n == "GroupControl" and nm:
+                        if low_nm == "you:" or low_nm.startswith(("you ", "you\xa0")):
+                            is_out = True
+                        if low_nm != "you:" and not _time_only_re.match(low_nm) and low_nm not in ("react", "open message options"):
+                            labels.append(nm)
+                        if rc_c and (compose_right is not None and int(rc_c.right) >= compose_right - 20) and int(rc_c.left) >= pane_x + int(pane_w * 0.28):
+                            is_out = True
+                    elif ct_n == "TextControl" and nm:
+                        if not _time_only_re.match(low_nm) and low_nm not in ("read", "delivered", "sent", "pending", "you", "you:"):
+                            texts.append(nm)
+                            if re.search(r"\.(?:pdf|docx?|pptx?|xlsx?|csv|zip|rar|7z|png|jpe?g|mp4|mp3)\b", low_nm):
+                                has_media = True
+                    if d < 8:
+                        try:
+                            for ch in c.GetChildren():
+                                q.append((ch, d + 1))
+                        except Exception:
+                            pass
+
+                # Choose tight inner bubble box (prefer inner images/groups/text over outer row width)
+                media_rects = [rc for rc in inner_rects if (rc[2] - rc[0]) >= 60 and (rc[3] - rc[1]) >= 45 and rc[0] >= pane_x]
+                if media_rects:
+                    compact = [rc for rc in media_rects if (rc[2] - rc[0]) < (r_v - l_v - 40)]
+                    pick = max(compact, key=lambda rc: (rc[2] - rc[0]) * (rc[3] - rc[1])) if compact else media_rects[0]
+                    bx1, by1, bx2, by2 = pick
+                elif inner_rects:
+                    narrow = [rc for rc in inner_rects if (rc[2] - rc[0]) < (r_v - l_v - 40)] or inner_rects
+                    bx1 = min(rc[0] for rc in narrow)
+                    by1 = min(rc[1] for rc in narrow)
+                    bx2 = max(rc[2] for rc in narrow)
+                    by2 = max(rc[3] for rc in narrow)
+                else:
+                    bx1 = (r_v - min(420, int(pane_w * 0.56))) if is_out else (l_v + 28)
+                    bx2 = (r_v - 28) if is_out else (l_v + min(420, int(pane_w * 0.56)))
+                    by1, by2 = top_v + 4, bot_v - 4
+
+                if not is_out and bx1 >= pane_x + int(pane_w * 0.30):
+                    is_out = True
+                combined = " ".join(dict.fromkeys(texts + labels)).strip()
+                if combined.lower() in ("", "today", "yesterday"):
+                    if not has_media:
+                        continue
+                bubble_item = {
+                    "texts": texts,
+                    "labels": labels,
+                    "combined": combined,
+                    "is_out": is_out,
+                    "has_media": has_media,
+                    "box": (bx1, max(top_v, by1), bx2, min(bot_v, by2)),
+                    "row_box": (l_v, top_v, r_v, bot_v),
+                    "cx": (bx1 + bx2) // 2,
+                    "cy": (by1 + by2) // 2,
+                }
+                bubbles.append(bubble_item)
+                if fast_hint is not None:
+                    q_hint, for_ev_hint = fast_hint
+                    if (not for_ev_hint or bubble_item["is_out"]) and _select_target_wa_bubble([bubble_item], q_hint, for_everyone=for_ev_hint) is not None:
+                        bubbles.reverse()
+                        return bubbles, pane_x, sw, sh
+            if fast_hint is not None:
+                bubbles.reverse()
+    except Exception:
+        pass
+    return bubbles, pane_x, sw, sh
+
+
+def _select_target_wa_bubble(bubbles: list[dict], message_query: str = "", for_everyone: bool = True) -> dict | None:
+    """Pick the exact target message bubble (newest matching text/filename/media/last sent message)."""
+    if not bubbles:
+        return None
+    live_bubbles = [
+        b for b in bubbles
+        if "you deleted this message" not in b.get("combined", "").lower()
+        and "this message was deleted" not in b.get("combined", "").lower()
+    ]
+    if not live_bubbles:
+        return None
+
+    q_raw = " ".join(str(message_query or "").strip().lower().split())
+    media_words = {"photo", "pic", "picture", "image", "img", "screenshot", "media", "video", "gif", "sticker", "file", "document", "doc", "pdf", "ppt", "zip", "audio", "voice"}
+    noise_words = {
+        "the", "my", "that", "this", "last", "latest", "recent", "just", "sent", "send",
+        "message", "msg", "whatsapp", "for", "everyone", "me", "delete", "remove", "unsend",
+    }
+    toks = re.findall(r"[a-z0-9\u0c00-\u0c7f._-]+", q_raw)
+    wants_media = any(t in media_words for t in toks)
+    content_toks = [t for t in toks if t not in noise_words and t not in media_words and len(t) >= 2]
+
+    # 1. Exact/token content match (newest first, preferring own outgoing when for_everyone)
+    if content_toks:
+        content_matches = [
+            b for b in reversed(live_bubbles)
+            if all(t in _fold_ascii(b.get("combined", "")) for t in content_toks)
+        ]
+        if content_matches:
+            if for_everyone:
+                own = [b for b in content_matches if b.get("is_out")]
+                if own:
+                    return own[0]
+            return content_matches[0]
+
+    # 2. Media/photo/file match (WhatsApp photo bubbles often omit original disk filename like 'cave')
+    if wants_media:
+        media_hits = [b for b in reversed(live_bubbles) if b.get("has_media")]
+        if media_hits:
+            if for_everyone:
+                own_m = [b for b in media_hits if b.get("is_out")]
+                if own_m:
+                    return own_m[0]
+            return media_hits[0]
+
+    # 3. Default / "last message": newest outgoing message if for_everyone, else newest message
+    if not content_toks:
+        if for_everyone:
+            own_all = [b for b in reversed(live_bubbles) if b.get("is_out")]
+            if own_all:
+                return own_all[0]
+        return live_bubbles[-1]
+    return None
+
+
+def _click_popup_menu_delete(timeout: float = 1.05, pane_x: int = 0) -> tuple[bool, str]:
+    """Wait for the message options popup menu to finish its slide animation and click Delete/Unsend."""
+    dl = time.monotonic() + timeout
+    t_first_seen: float | None = None
+    prev_xy: tuple[int, int] | None = None
+    while time.monotonic() < dl:
+        try:
+            with auto.UIAutomationInitializerInThread():
+                root = _uia_root("active")
+                if root and root.Exists(0, 0):
+                    sr = _browser_document_root(root) or root
+                    # Query MenuItemControl first (~15ms, never truncated by message timestamp Buttons in long chats).
+                    cands = _uia_find_all_cached(sr, ("MenuItemControl",), budget=0.10, max_scan=80) or []
+                    if not any(
+                        "delete" in cn.lower() or "unsend" in cn.lower()
+                        for cn, _, _, _ in cands
+                    ):
+                        cands.extend(_uia_find_all_cached(sr, ("ButtonControl", "ListItemControl"), budget=0.10, max_scan=260) or [])
+                        if root is not sr:
+                            cands.extend(_uia_find_all_cached(root, ("MenuItemControl", "ButtonControl", "ListItemControl"), budget=0.08, max_scan=100) or [])
+                    scored_del = []
+                    for cn, ct, cx, cy in cands:
+                        cl = " ".join(cn.lower().split())
+                        if not cl or any(bad in cl for bad in ("delete chat", "clear chat", "delete group", "delete all", "cancel delete")):
+                            continue
+                        if cl in ("delete for everyone", "delete for me", "unsend for everyone"):
+                            return True, "confirm_already_open"
+                        if ct == "ListItemControl" and pane_x and cx < pane_x:
+                            continue
+                        is_exact = cl in ("delete", "delete message", "unsend", "unsend message")
+                        is_pref = (cl.startswith("delete") or cl.startswith("unsend")) and len(cl) <= 20
+                        if not (is_exact or is_pref):
+                            continue
+                        type_rank = 0 if ct == "MenuItemControl" else (1 if ct == "ButtonControl" else 2)
+                        scored_del.append((type_rank, 0 if is_exact else 1, cx, cy, cn))
+                    if scored_del:
+                        scored_del.sort(key=lambda item: (item[0], item[1]))
+                        type_rk, _, best_x, best_y, best_cn = scored_del[0]
+                        now_m = time.monotonic()
+                        if t_first_seen is None:
+                            t_first_seen = now_m
+                            prev_xy = (best_x, best_y)
+                        elif (now_m - t_first_seen) >= (0.11 if type_rk == 0 else 0.04) and prev_xy is not None and abs(best_x - prev_xy[0]) <= 2 and abs(best_y - prev_xy[1]) <= 2:
+                            pyautogui.moveTo(best_x, best_y, duration=0.012)
+                            pyautogui.click(best_x, best_y, button="left")
+                            time.sleep(0.06)
+                            return True, best_cn
+                        else:
+                            prev_xy = (best_x, best_y)
+        except Exception:
+            pass
+        time.sleep(0.03)
+    return False, ""
+
+
+def _confirm_wa_delete_dialog(for_everyone: bool = True, timeout: float = 1.65) -> tuple[bool, str]:
+    """Handle WhatsApp Web's Selection Bar ('Cancel delete' / 'Cancel selection' + 'Delete') and confirm the final Delete modal."""
+    _sw, sh = pyautogui.size()
+    dl = time.monotonic() + timeout
+    clicked_selection_trash = False
+
+    def _scan_visible_btns() -> tuple[list[tuple[str, str, int, int]], int]:
+        bar_min_y = int(sh * 0.72)
+        try:
+            with auto.UIAutomationInitializerInThread():
+                root = _uia_root("active")
+                if not root or not root.Exists(0, 0):
+                    return [], bar_min_y
+                sr = _browser_document_root(root) or root
+                try:
+                    sr_rc = sr.BoundingRectangle or root.BoundingRectangle
+                    if sr_rc and (sr_rc.bottom - sr_rc.top) >= 200:
+                        bar_min_y = int(sr_rc.bottom) - max(90, int((sr_rc.bottom - sr_rc.top) * 0.28))
+                except Exception:
+                    pass
+                return (_uia_find_all_cached(sr, ("ButtonControl",), budget=0.12, max_scan=320) or []), bar_min_y
+        except Exception:
+            return [], bar_min_y
+
+    while time.monotonic() < dl:
+        raw_btns, bar_min_y = _scan_visible_btns()
+        choices: dict[str, dict] = {}
+        has_cancel_modal = False
+        has_cancel_sel = False
+        trash_btns: list[dict] = []
+
+        for bn, bt, bx, by in raw_btns:
+            bl = " ".join(bn.lower().split())
+            if not bl or "chat" in bl:
+                continue
+            if bl in ("cancel delete", "cancel selection"):
+                has_cancel_sel = True
+                continue
+            if bl == "cancel":
+                has_cancel_modal = True
+                continue
+            item = {"name": bn, "type": bt.replace("Control", ""), "cx": bx, "cy": by}
+            if "delete for everyone" in bl or "unsend for everyone" in bl:
+                choices["everyone"] = item
+            elif "delete for me" in bl:
+                choices["me"] = item
+            else:
+                if bl == "delete" and bt == "ButtonControl" and by >= bar_min_y:
+                    trash_btns.append(item)
+                if bl == "unsend" and "generic" not in choices:
+                    choices["generic"] = item
+                elif bl in ("delete", "remove", "confirm") and bt == "ButtonControl" and "generic" not in choices:
+                    choices["generic"] = item
+
+        # Only treat bare 'Delete' as modal confirmation when a modal 'Cancel' is ALSO visible (never Selection Bar).
+        if not ("everyone" in choices or "me" in choices or (has_cancel_modal and not has_cancel_sel and "generic" in choices)):
+            if has_cancel_sel and trash_btns and not clicked_selection_trash:
+                tb = trash_btns[-1]
+                pyautogui.moveTo(tb["cx"], tb["cy"], duration=0.012)
+                pyautogui.click(tb["cx"], tb["cy"], button="left")
+                clicked_selection_trash = True
+                dl = max(dl, time.monotonic() + 1.0)
+                time.sleep(0.06)
+                continue
+            time.sleep(0.03)
+            continue
+
+        chosen_key = None
+        if for_everyone:
+            for k in ("everyone", "me", "generic"):
+                if k in choices:
+                    chosen_key = k
+                    break
+        else:
+            for k in ("me", "generic", "everyone"):
+                if k in choices:
+                    chosen_key = k
+                    break
+
+        if chosen_key is not None:
+            btn = choices[chosen_key]
+            pyautogui.moveTo(btn["cx"], btn["cy"], duration=0.012)
+            pyautogui.click(btn["cx"], btn["cy"], button="left")
+            # Confirm dialog closes cleanly before claiming ok=True
+            dl_close = time.monotonic() + 0.45
+            while time.monotonic() < dl_close:
+                time.sleep(0.04)
+                after, _ = _scan_visible_btns()
+                still_open = any(
+                    "delete for " in " ".join(an.lower().split()) or "unsend for everyone" in " ".join(an.lower().split())
+                    for an, _, _, _ in after
+                )
+                if not still_open:
+                    break
+            mode_lbl = {
+                "everyone": "delete_for_everyone",
+                "me": "delete_for_me",
+                "generic": "delete_confirmed",
+            }[chosen_key]
+            return True, mode_lbl
+        time.sleep(0.03)
+
+    # Clean up stuck Selection Mode if dialog never appeared
+    if clicked_selection_trash:
+        after_btns, _ = _scan_visible_btns()
+        for bn, _, bx, by in after_btns:
+            if bn.strip().lower() in ("cancel", "cancel delete", "cancel selection"):
+                pyautogui.click(bx, by, button="left")
+                time.sleep(0.04)
+                break
+    return False, ""
+
+
+def _try_wa_select_messages_delete(target: dict, pane_x: int) -> tuple[bool, str]:
+    """Hover-free WhatsApp fallback: Header 'Menu' -> 'Select messages' -> target row CheckBox -> Selection Bar 'Delete'."""
+    row_top, row_bot = target["row_box"][1], target["row_box"][3]
+    row_cy = (row_top + row_bot) // 2
+    hdr_max_y = 260
+    try:
+        with auto.UIAutomationInitializerInThread():
+            root = _uia_root("active")
+            if not root or not root.Exists(0, 0):
+                return False, ""
+            sr = _browser_document_root(root) or root
+            try:
+                sr_rc = sr.BoundingRectangle or root.BoundingRectangle
+                if sr_rc and (sr_rc.bottom - sr_rc.top) >= 200:
+                    hdr_max_y = int(sr_rc.top) + max(130, int((sr_rc.bottom - sr_rc.top) * 0.24))
+            except Exception:
+                pass
+            btns = _uia_find_all_cached(sr, ("ButtonControl",), budget=0.14, max_scan=260) or []
+            hdr_menus = [
+                b for b in btns
+                if b[0].strip().lower() in ("menu", "more options")
+                and b[2] >= pane_x - 20
+                and b[3] <= hdr_max_y
+            ]
+            if not hdr_menus:
+                return False, ""
+            hm = max(hdr_menus, key=lambda b: b[2])
+    except Exception:
+        return False, ""
+
+    pyautogui.moveTo(hm[2], hm[3], duration=0.012)
+    pyautogui.click(hm[2], hm[3], button="left")
+
+    # Wait briefly for 'Select messages' MenuItem in the top chat dropdown
+    sm_hit = None
+    dl_sm = time.monotonic() + 0.70
+    while time.monotonic() < dl_sm and sm_hit is None:
+        try:
+            with auto.UIAutomationInitializerInThread():
+                root = _uia_root("active")
+                if root and root.Exists(0, 0):
+                    sr = _browser_document_root(root) or root
+                    mi = _uia_find_all_cached(sr, ("MenuItemControl", "ButtonControl"), budget=0.12, max_scan=100) or []
+                    for mn, _mt, mx, my in mi:
+                        if mn.strip().lower() == "select messages":
+                            sm_hit = (mx, my)
+                            break
+        except Exception:
+            pass
+        if sm_hit is None:
+            time.sleep(0.03)
+    if sm_hit is None:
+        pyautogui.press("escape")
+        time.sleep(0.04)
+        return False, ""
+
+    pyautogui.moveTo(sm_hit[0], sm_hit[1], duration=0.012)
+    pyautogui.click(sm_hit[0], sm_hit[1], button="left")
+
+    # Wait for static row CheckBoxes to mount and click the target message's CheckBox directly
+    cb_hit = None
+    dl_cb = time.monotonic() + 0.85
+    while time.monotonic() < dl_cb and cb_hit is None:
+        try:
+            with auto.UIAutomationInitializerInThread():
+                root = _uia_root("active")
+                if root and root.Exists(0, 0):
+                    sr = _browser_document_root(root) or root
+                    cbs = _uia_find_all_cached(sr, ("CheckBoxControl",), budget=0.14, max_scan=120, include_unnamed=True) or []
+                    in_band = [
+                        cb for cb in cbs
+                        if cb[2] >= pane_x - 30 and (row_top - 10) <= cb[3] <= (row_bot + 10)
+                    ]
+                    if not in_band:
+                        near_cb = [cb for cb in cbs if cb[2] >= pane_x - 30 and abs(cb[3] - row_cy) <= 45]
+                        in_band = near_cb
+                    if in_band:
+                        cb_hit = min(in_band, key=lambda cb: abs(cb[3] - row_cy))
+                        break
+        except Exception:
+            pass
+        time.sleep(0.03)
+
+    if cb_hit is None:
+        try:
+            with auto.UIAutomationInitializerInThread():
+                r_ex = _uia_root("active")
+                sr_ex = (_browser_document_root(r_ex) or r_ex) if (r_ex and r_ex.Exists(0, 0)) else None
+                if sr_ex is not None:
+                    for bn, _bt, bx, by in (_uia_find_all_cached(sr_ex, ("ButtonControl",), budget=0.10, max_scan=260) or []):
+                        if bn.strip().lower() in ("cancel selection", "cancel delete"):
+                            pyautogui.click(bx, by, button="left")
+                            time.sleep(0.04)
+                            break
+        except Exception:
+            pass
+        return False, ""
+
+    pyautogui.moveTo(cb_hit[2], cb_hit[3], duration=0.012)
+    pyautogui.click(cb_hit[2], cb_hit[3], button="left")
+    time.sleep(0.06)
+    return True, "select_messages_checkbox"
+
+
+def _delete_chat_message_fast(message_query: str = "", contact: str = "", for_everyone: bool = True) -> dict:
+    """Directly hover & open message options (with settled chevron/menu and 2-step selection confirm), click Delete, and confirm in one tool call."""
+    global _WA_FAST_QUERY_HINT
+    t0 = time.monotonic()
+    win_t = _active_window_title()
+    is_wa_or_contact = bool(contact) or ("whatsapp" in win_t.lower())
+    if is_wa_or_contact:
+        ok_chat, err_chat = _ensure_whatsapp_ready_and_chat(target_friend=contact)
+        if not ok_chat:
+            return {"ok": False, "error": err_chat}
+
+    win_now = _active_window_title().lower()
+    in_browser = bool(_window_browser_key(win_now))
+    if "whatsapp" not in win_now and not contact:
+        # Generic non-WhatsApp chat window fallback: locate matching message row -> right-click -> Delete/Unsend
+        q_low = " ".join(str(message_query or "").strip().lower().split())
+        elems = _find_ui_elements_by_name(q_low, scope="active", allow_fuzzy=True) if q_low else []
+        if not elems:
+            return {"ok": False, "error": f"Message '{message_query}' not found in '{_active_window_title()}'."}
+        tgt = elems[-1]
+        pyautogui.moveTo(tgt["cx"], tgt["cy"], duration=0.02)
+        pyautogui.click(tgt["cx"], tgt["cy"], button="right")
+        ok_m, m_lbl = _click_popup_menu_delete(timeout=0.75)
+        if not ok_m:
+            return {"ok": False, "error": "Could not find Delete/Unsend in message context menu."}
+        if m_lbl != "confirm_already_open":
+            _confirm_wa_delete_dialog(for_everyone=for_everyone, timeout=0.65)
+        return {"ok": True, "deleted": message_query or "message", "mode": "generic_chat", "elapsed_sec": round(time.monotonic() - t0, 2)}
+
+    _WA_FAST_QUERY_HINT = (message_query, for_everyone)
+    try:
+        bubbles, pane_x, _sw, _sh = _inspect_wa_message_bubbles("active")
+    finally:
+        _WA_FAST_QUERY_HINT = None
+
+    target = _select_target_wa_bubble(bubbles, message_query=message_query, for_everyone=for_everyone)
+    if target is None:
+        return {
+            "ok": False,
+            "error": f"Could not find matching visible message '{message_query or 'last message'}' in the active WhatsApp chat.",
+        }
+
+    bx1, by1, bx2, by2 = target["box"]
+    hx, hy = target["cx"], target["cy"]
+    # Stay away from left edge 'React' button while keeping chevron visible on top-right
+    alt_hx = max(bx1 + 14, bx2 - 26)
+    alt_hy = min(by2 - 12, by1 + 20)
+
+    def _find_hover_options_btn() -> dict | None:
+        # Fast direct single-pass ButtonControl scan (~35ms) avoids full-tree fallback scans on hover polls.
+        near_opts: list[dict] = []
+        try:
+            with auto.UIAutomationInitializerInThread():
+                root_o = _uia_root("active")
+                if root_o and root_o.Exists(0, 0):
+                    sr_o = _browser_document_root(root_o) or root_o
+                    btns_o = _uia_find_all_cached(sr_o, ("ButtonControl", "MenuItemControl"), budget=0.12, max_scan=360) or []
+                    for bn_o, bt_o, bx_o, by_o in btns_o:
+                        bl_o = " ".join(bn_o.lower().split())
+                        if bl_o in ("open message options", "message options", "more options") or "open message options" in bl_o:
+                            if bx_o >= pane_x - 20 and (by1 - 36) <= by_o <= (by2 + 36):
+                                near_opts.append({"name": bn_o, "type": bt_o.replace("Control", ""), "cx": bx_o, "cy": by_o})
+        except Exception:
+            pass
+        if not near_opts:
+            opts = _find_any_ui_elements(
+                ("open message options", "message options", "more options"),
+                scope="active",
+                pref_types=("Button", "MenuItem"),
+                allow_hover=False,
+            )
+            near_opts = [
+                o for o in opts
+                if o["cx"] >= pane_x - 20 and (by1 - 36) <= o["cy"] <= (by2 + 36)
+            ]
+        if near_opts:
+            near_opts.sort(key=lambda o: abs(o["cy"] - hy))
+            return near_opts[0]
+        return None
+
+    def _wait_settled_hover_options() -> dict | None:
+        # Also allow re-entering the bubble cleanly on fallback if cursor was already resting inside the row.
+        nudge_x = max(pane_x + 20, bx1 - 36)
+        hover_pts = ((hx, hy), (nudge_x, hy), (alt_hx, alt_hy))
+        for idx_h, (px_h, py_h) in enumerate(hover_pts):
+            if idx_h == 1:
+                pyautogui.moveTo(px_h, py_h, duration=0.01)
+                time.sleep(0.03)
+                continue
+            pyautogui.moveTo(px_h, py_h, duration=0.015)
+            dl_h = time.monotonic() + 0.34
+            t_seen_h: float | None = None
+            prev_xy_h: tuple[int, int] | None = None
+            while time.monotonic() < dl_h:
+                cand = _find_hover_options_btn()
+                if cand is not None:
+                    now_h = time.monotonic()
+                    cur_xy_h = (cand["cx"], cand["cy"])
+                    if t_seen_h is None:
+                        t_seen_h = now_h
+                        prev_xy_h = cur_xy_h
+                    elif (now_h - t_seen_h) >= 0.08 and prev_xy_h == cur_xy_h:
+                        return cand
+                    else:
+                        prev_xy_h = cur_xy_h
+                time.sleep(0.025)
+            if cand := _find_hover_options_btn():
+                return cand
+        return None
+
+    # Method 1: Hover directly inside the target bubble to reveal exact 'Open message options' chevron (wait for slide settle)
+    opt_btn = _wait_settled_hover_options()
+    if opt_btn is None:
+        # Recover if Selection Bar ('Cancel delete' / 'Cancel selection') was left open from an earlier interrupted action
+        try:
+            with auto.UIAutomationInitializerInThread():
+                r_cd = _uia_root("active")
+                if r_cd and r_cd.Exists(0, 0):
+                    sr_cd = _browser_document_root(r_cd) or r_cd
+                    for bn_c, _bt_c, bx_c, by_c in (_uia_find_all_cached(sr_cd, ("ButtonControl",), budget=0.10, max_scan=260) or []):
+                        if bn_c.strip().lower() in ("cancel delete", "cancel selection"):
+                            pyautogui.click(bx_c, by_c, button="left")
+                            time.sleep(0.08)
+                            opt_btn = _wait_settled_hover_options()
+                            break
+        except Exception:
+            pass
+    via_method = "open_message_options"
+
+    ok_del = False
+    del_lbl = ""
+    if opt_btn is not None:
+        pyautogui.moveTo(opt_btn["cx"], opt_btn["cy"], duration=0.012)
+        pyautogui.click(opt_btn["cx"], opt_btn["cy"], button="left")
+        ok_del, del_lbl = _click_popup_menu_delete(timeout=1.05, pane_x=pane_x)
+        if not ok_del and not in_browser:
+            pyautogui.moveTo(alt_hx, alt_hy, duration=0.02)
+            pyautogui.click(alt_hx, alt_hy, button="right")
+            via_method = "right_click_fallback"
+            ok_del, del_lbl = _click_popup_menu_delete(timeout=0.75, pane_x=pane_x)
+    elif not in_browser:
+        # Native Desktop context menu fallback (Chrome Web opens browser Inspect menu on right-click)
+        via_method = "right_click_bubble"
+        pyautogui.moveTo(alt_hx, alt_hy, duration=0.02)
+        pyautogui.click(alt_hx, alt_hy, button="right")
+        ok_del, del_lbl = _click_popup_menu_delete(timeout=0.85, pane_x=pane_x)
+
+    if not ok_del:
+        # Hover-free / right-click-free universal fallback: Header 'Menu' -> 'Select messages' -> row CheckBox -> Delete
+        if opt_btn is not None or not in_browser:
+            pyautogui.press("escape")
+            time.sleep(0.04)
+        ok_sm, sm_lbl = _try_wa_select_messages_delete(target, pane_x)
+        if ok_sm:
+            ok_del = True
+            del_lbl = sm_lbl
+            via_method = "select_messages_fallback"
+
+    if not ok_del:
+        return {
+            "ok": False,
+            "error": "Could not open message options or locate 'Delete' item for that message.",
+            "target_preview": target.get("combined") or ("media/photo" if target.get("has_media") else ""),
+        }
+
+    ok_conf, mode_lbl = _confirm_wa_delete_dialog(for_everyone=for_everyone, timeout=1.65)
+    if not ok_conf and del_lbl != "confirm_already_open":
+        return {
+            "ok": False,
+            "error": "Clicked Delete, but could not confirm deletion ('Delete for everyone' / 'Delete for me').",
+        }
+
+    desc = target.get("combined") or ("photo/media message" if target.get("has_media") else "message")
+    return {
+        "ok": True,
+        "deleted": desc[:80],
+        "mode": mode_lbl or "deleted",
+        "via": via_method,
+        "elapsed_sec": round(time.monotonic() - t0, 2),
+    }
+
+
 _LAST_USER_UTTERANCE = ""
 _MONITOR_GENERIC_WA_CONDS = {
     "", "new message", "any message", "message", "messages", "incoming",
@@ -8859,6 +9600,15 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             return {"ok": False, "error": f"File '{fq or ft_w}' not found in user folders."}, None
         res_send = _fast_send_file_in_whatsapp(best["path"], target_friend=contact, caption=caption)
         return res_send, capture_screen_jpeg_b64(grid=True) if res_send.get("ok") else None
+    if name == "delete_chat_message":
+        res_del = _delete_chat_message_fast(
+            message_query=str(args.get("message_query") or "").strip(),
+            contact=str(args.get("contact") or "").strip(),
+            for_everyone=bool(args.get("for_everyone", True)),
+        )
+        return res_del, capture_screen_jpeg_b64(grid=True) if not res_del.get("ok") else None
+    if name == "system_control":
+        return system_controls.run_system_control(args), None
     if name == "list_ui_elements":
         scope = "taskbar" if str(args.get("scope") or "active").lower() == "taskbar" else "active"
         query = str(args.get("query") or "").strip()
@@ -11562,6 +12312,56 @@ class AudioPlayer:
         self.stream.close()
 
 
+_SPOKEN_DUP_STOPWORDS = frozenset({
+    "have", "has", "already", "also", "been", "just", "now", "here", "this", "that",
+    "your", "into", "from", "with", "for", "the", "and", "successfully", "directly",
+    "properly", "still", "again", "sure", "okay", "done", "ready",
+})
+
+
+def _is_duplicate_spoken_reply(
+    cand_norm: str,
+    recent_replies: list[tuple[str, float]],
+    now_t: float | None = None,
+    window_s: float = 15.0,
+) -> bool:
+    """Return True when cand_norm repeats or closely paraphrases a reply already spoken in the current turn."""
+    t_now = time.monotonic() if now_t is None else float(now_t)
+    cand_c = " ".join(str(cand_norm or "").replace("i've", "i have").replace("it's", "it is").split()).lower()
+    if not cand_c:
+        return True
+    active = [(n, t) for n, t in recent_replies if (t_now - t) < window_s]
+    if not active:
+        return False
+    from difflib import SequenceMatcher
+    cand_toks = {
+        w for w in re.findall(r"[a-z0-9]+", cand_c)
+        if len(w) >= 4 and w not in _SPOKEN_DUP_STOPWORDS
+    }
+    paste_verbs = {"pasted", "paste", "copied", "copy", "sent", "send", "confirmed", "logged"}
+    for prev_norm, _ in active:
+        prev_c = prev_norm.replace("i've", "i have").replace("it's", "it is")
+        if cand_c == prev_c or prev_c.startswith(cand_c):
+            return True
+        if len(cand_c) >= 16 and len(prev_c) >= 16:
+            if SequenceMatcher(None, cand_c, prev_c).ratio() >= 0.78:
+                return True
+        if cand_toks:
+            prev_toks = {
+                w for w in re.findall(r"[a-z0-9]+", prev_c)
+                if len(w) >= 4 and w not in _SPOKEN_DUP_STOPWORDS
+            }
+            shared = cand_toks & prev_toks
+            if len(shared) >= 2 and (
+                len(shared) >= max(2, min(len(cand_toks), len(prev_toks)) // 2 + 1)
+                or (bool(shared & paste_verbs) and len(shared) >= 2)
+            ):
+                return True
+            if (cand_toks & paste_verbs) and (prev_toks & paste_verbs) and len(cand_toks) <= 4 and (cand_toks & prev_toks):
+                return True
+    return False
+
+
 def _guard_turn_tool_call(
     name: str,
     args: dict,
@@ -11581,7 +12381,14 @@ def _guard_turn_tool_call(
     turn_opened_apps_order: list[str] | None = None,
 ) -> dict | None:
     """Return a short-circuit result dict if a tool call is redundant/looping, else None."""
-    if name in ("open_app", "close_window", "click_ui_element", "click_screen", "click_tag", "type_text", "press_hotkey", "manage_tabs", "send_file_whatsapp"):
+    if (
+        name in ("open_app", "close_window", "click_ui_element", "click_screen", "click_tag", "type_text", "press_hotkey", "manage_tabs", "send_file_whatsapp", "delete_chat_message")
+        or (
+            name == "system_control"
+            and str(args.get("action") or "").strip().lower() in ("lock_pc", "lock", "lock_screen", "lock_workstation", "wifi", "dark_mode", "dark", "light", "brightness", "screenshot", "save_screenshot")
+            and str(args.get("mode") or "").strip().lower() not in ("get", "status")
+        )
+    ):
         cond_then = _is_conditional_monitor_request(turn_user_text)
         if cond_then is not None:
             return {
@@ -11690,12 +12497,38 @@ def _guard_turn_tool_call(
                     "already_playing_track": True,
                     "note": "Already started playing the requested song in this turn; skipped extra Play/Search click so playback does not change.",
                 }
-    if name == "manage_tabs" and turn_closed_tabs is not None:
+    if name == "manage_tabs":
         m_act = str(args.get("action") or "").strip().lower()
-        if m_act in ("close", "close_others"):
-            t_key = "__close_others__" if m_act == "close_others" else " ".join(str(args.get("target") or "").strip().lower().split())
+        t_sw = " ".join(str(args.get("target") or "").strip().lower().split())
+        if turn_closed_tabs is not None and m_act in ("close", "close_others"):
+            t_key = "__close_others__" if m_act == "close_others" else t_sw
             if t_key and t_key in turn_closed_tabs:
                 return {"ok": True, "already_closed": True}
+        elif m_act == "switch" and t_sw:
+            win_sw = _active_window_title().lower()
+            if win_sw and _window_browser_key(win_sw) and t_sw in win_sw:
+                sw_sig = ("__tab_switch__", t_sw)
+                turn_tool_counts[sw_sig] = turn_tool_counts.get(sw_sig, 0) + 1
+                return {
+                    "ok": True,
+                    "already_active": True,
+                    "note": (
+                        f"Already on the '{args.get('target')}' tab — do NOT switch to it again. "
+                        "Act directly on this screen or finish with a brief confirmation."
+                    ),
+                }
+            sw_sig = ("__tab_switch__", t_sw)
+            sw_hits = turn_tool_counts.get(sw_sig, 0) + 1
+            turn_tool_counts[sw_sig] = sw_hits
+            if sw_hits > 2:
+                return {
+                    "ok": False,
+                    "loop_blocked": True,
+                    "error": (
+                        f"Blocked repeating manage_tabs switch to '{args.get('target')}' in the same turn. "
+                        "Finish on the current tab or stop looping between tabs."
+                    ),
+                }
     sig = (str(name), json.dumps(args, sort_keys=True, ensure_ascii=False))
     if name == "scroll_screen":
         scroll_count = seen_batch.get(("__any_scroll__", ""), 0) + 1
@@ -11920,6 +12753,43 @@ def _guard_turn_tool_call(
                         "Click 'Attach' (+ icon next to 'Type a message') via click_ui_element('Attach') or click_tag(tag_id), then click 'Document'."
                     ),
                 }
+        if turn_typed_signatures is not None:
+            bkey_hk = _window_browser_key(_active_window_title())
+            hk_scopes = {cur_scope}
+            if bkey_hk and (not cur_scope or cur_scope == bkey_hk):
+                hk_scopes.add(bkey_hk)
+            win_hk_low = _active_window_title().lower()
+            was_fd_hk = win_hk_low in ("open", "save", "save as") or win_hk_low.endswith((" open", " select file"))
+            if hk == ("ctrl", "v"):
+                if any((sc, "__sent_paste__") in turn_typed_signatures for sc in hk_scopes):
+                    return {
+                        "ok": True,
+                        "already_pasted": True,
+                        "already_sent": True,
+                        "note": (
+                            "Already pasted and sent in this window during this turn. "
+                            "Give ONE brief 2-5 word confirmation and STOP — do NOT paste, press Enter, or switch tabs again."
+                        ),
+                    }
+                if any((sc, "__pasted__") in turn_typed_signatures for sc in hk_scopes):
+                    return {
+                        "ok": True,
+                        "already_pasted": True,
+                        "note": (
+                            "Already pasted clipboard content in this window during this turn; "
+                            "do NOT paste a second time — press ['enter'] ONCE if still unsent, or confirm briefly."
+                        ),
+                    }
+            elif hk == ("enter",) and not was_fd_hk:
+                if any((sc, "__sent_paste__") in turn_typed_signatures for sc in hk_scopes):
+                    return {
+                        "ok": True,
+                        "already_sent": True,
+                        "note": (
+                            "Already sent the pasted message earlier in this turn; "
+                            "give ONE brief 2-5 word confirmation and STOP without pressing Enter again."
+                        ),
+                    }
         if hk == ("ctrl", "shift", "t"):
             turn_hits = turn_tool_counts.get(sig, 0) + 1
             turn_tool_counts[sig] = turn_hits
@@ -11947,7 +12817,29 @@ def _guard_turn_tool_call(
                     "loop_blocked": True,
                     "error": "Already pressed this toggle hotkey once in this turn; inspect the screenshot or click once on the video instead.",
                 }
-    if name in ("type_text", "click_screen", "click_tag", "click_ui_element", "close_window", "focus_window"):
+        elif hk not in {("tab",), ("up",), ("down",), ("left",), ("right",), ("pageup",), ("pagedown",)}:
+            hk_sig = ("__hotkey__", "+".join(hk))
+            turn_hits = turn_tool_counts.get(hk_sig, 0) + 1
+            turn_tool_counts[hk_sig] = turn_hits
+            max_hk = 3 if hk in {("ctrl", "c"), ("ctrl", "l")} else 2
+            if turn_hits > max_hk:
+                return {
+                    "ok": False,
+                    "loop_blocked": True,
+                    "error": f"Blocked repeating {'+'.join(hk)} without progress in this turn; complete with the current screen or stop cleanly.",
+                }
+    if name == "system_control":
+        sc_act = str(args.get("action") or "").strip().lower()
+        turn_hits = turn_tool_counts.get(sig, 0) + 1
+        turn_tool_counts[sig] = turn_hits
+        max_sc = 1 if sc_act in ("lock_pc", "lock", "lock_screen", "lock_workstation") else 2
+        if turn_hits > max_sc:
+            return {
+                "ok": False,
+                "loop_blocked": True,
+                "error": f"Blocked repeating system_control('{args.get('action')}') in the same turn.",
+            }
+    if name in ("type_text", "click_screen", "click_tag", "click_ui_element", "close_window", "focus_window", "see_screen"):
         if turn_failed_sigs and sig in turn_failed_sigs:
             return {
                 "ok": False,
@@ -11959,7 +12851,7 @@ def _guard_turn_tool_call(
             }
         turn_hits = turn_tool_counts.get(sig, 0) + 1
         turn_tool_counts[sig] = turn_hits
-        max_same = 1 if name == "click_tag" else 2
+        max_same = 1 if name == "click_tag" else (3 if name == "see_screen" else 2)
         if turn_hits > max_same:
             return {
                 "ok": False,
@@ -12206,6 +13098,7 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                 turn_active_app: str = ""
                 turn_seq: int = 0
                 last_in_tx_ts: float = 0.0
+                last_reply_done_t: float = 0.0
                 reply_finished_after_tx: bool = True
                 turn_nav_blocked_reason: str | None = None
                 reply_chunks: list[str] = []
@@ -12224,19 +13117,8 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                 def _is_dup_reply(cand_norm: str) -> bool:
                     nonlocal recent_replies
                     now_t = time.monotonic()
-                    recent_replies = [(n, t) for n, t in recent_replies if (now_t - t) < 10.0]
-                    if not recent_replies:
-                        return False
-                    if not cand_norm:
-                        return True
-                    from difflib import SequenceMatcher
-                    for prev_norm, _ in recent_replies:
-                        if cand_norm == prev_norm or prev_norm.startswith(cand_norm):
-                            return True
-                        if len(cand_norm) >= 24 and len(prev_norm) >= 24:
-                            if SequenceMatcher(None, cand_norm, prev_norm).ratio() >= 0.88:
-                                return True
-                    return False
+                    recent_replies = [(n, t) for n, t in recent_replies if (now_t - t) < 15.0]
+                    return _is_duplicate_spoken_reply(cand_norm, recent_replies, now_t=now_t, window_s=15.0)
 
                 def _emit_chunk_or_buffer(chunk: str):
                     nonlocal turn_flushed
@@ -12259,7 +13141,7 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                         on_reply(cur_text, False)
 
                 def _finish_reply_turn():
-                    nonlocal turn_flushed, recent_replies, reply_finished_after_tx
+                    nonlocal turn_flushed, recent_replies, reply_finished_after_tx, last_reply_done_t
                     if not reply_chunks:
                         turn_flushed = False
                         return
@@ -12274,6 +13156,7 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                             on_reply(cur_text, True)
                         if cur_norm:
                             reply_finished_after_tx = True
+                            last_reply_done_t = now_t
                             recent_replies.append((cur_norm, now_t))
                             if len(recent_replies) > 8:
                                 recent_replies = recent_replies[-8:]
@@ -12695,7 +13578,29 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                                         turn_active_app = foc_canon
                                 if isinstance(res, dict) and res.get("ok"):
                                     step_scope = turn_active_app or _canonical_app_key(_active_window_title()) or "desktop"
+                                    bkey_s = _window_browser_key(_active_window_title())
                                     turn_executed_steps.append(f"{step_scope}:{name}")
+                                    if (
+                                        (name == "press_hotkey" and tuple(KEY_ALIASES.get(str(k).lower().strip(), str(k).lower().strip()) for k in (args.get("keys") or [])) == ("ctrl", "c"))
+                                        or (name == "click_ui_element" and str(args.get("name") or "").strip().lower() in ("copy", "copy link", "copy url"))
+                                    ):
+                                        for old_sc, old_v in list(turn_typed_signatures):
+                                            if old_v in ("__pasted__", "__sent_paste__"):
+                                                turn_typed_signatures.discard((old_sc, old_v))
+                                    elif name == "press_hotkey" and not args.get("repeat"):
+                                        hk_done = tuple(KEY_ALIASES.get(str(k).lower().strip(), str(k).lower().strip()) for k in (args.get("keys") or []) if str(k).strip())
+                                        if hk_done == ("ctrl", "v") and not res.get("already_pasted"):
+                                            turn_typed_signatures.add((step_scope, "__pasted__"))
+                                            if bkey_s and bkey_s != step_scope:
+                                                turn_typed_signatures.add((bkey_s, "__pasted__"))
+                                            res.setdefault("next_step", "Clipboard pasted. Press ['enter'] ONCE to send if still unsent — do NOT paste again or switch tabs.")
+                                        elif hk_done == ("enter",) and not res.get("already_sent"):
+                                            if any((sc, "__pasted__") in turn_typed_signatures for sc in (step_scope, bkey_s) if sc):
+                                                turn_typed_signatures.add((step_scope, "__sent_paste__"))
+                                                if bkey_s and bkey_s != step_scope:
+                                                    turn_typed_signatures.add((bkey_s, "__sent_paste__"))
+                                                res["pasted_message_sent"] = True
+                                                res["next_step"] = "DONE — pasted link/message is already sent. Give ONE brief 2-5 word confirmation and STOP without switching tabs or re-checking."
                                     if name == "type_text" and not res.get("already_typed"):
                                         t_exact = " ".join(str(args.get("text") or "").strip().lower().split())
                                         auth_filled = str(res.get("auth_field_filled") or "").strip().lower()
@@ -13035,6 +13940,9 @@ async def main(live_screen: bool = False, fps: float = 0.5, model: str = MODEL, 
                     while True:
                         try:
                             now_s = time.monotonic()
+                            if tool_lock.locked() or tool_tasks or (reply_finished_after_tx and (now_s - last_reply_done_t) < 2.0):
+                                await _wait_fps_interval()
+                                continue
                             img_b64, cur_thumb = await asyncio.to_thread(_grab_and_encode, last_thumb, (now_s - last_sent_t) >= 6.0)
                             if img_b64 is None:
                                 await _wait_fps_interval()

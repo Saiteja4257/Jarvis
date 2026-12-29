@@ -511,6 +511,16 @@ def find_best_file(
         extra_roots=extra_roots,
     )
     if not hits:
+        hits = search_files(
+            query=query,
+            file_type=file_type,
+            time_filter=time_filter,
+            folder=folder,
+            limit=10,
+            extra_roots=extra_roots,
+            force_refresh=True,
+        )
+    if not hits:
         return None, []
     top = hits[0]
     if len(hits) == 1:
