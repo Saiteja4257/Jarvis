@@ -56,8 +56,9 @@ def enable(root, click_through: bool = False):
     return hwnd
 
 
-def present(hwnd, frame, left, top):
+def present(hwnd, frame, left, top, opacity: int = 255):
     width, height = frame.size
+    alpha_const = max(0, min(255, int(opacity)))
     # Top-down 32-bit DIB. Windows requires premultiplied BGRA.
     data = frame.convert("RGBa").tobytes("raw", "BGRa")
     header = BitmapHeader(ct.sizeof(BitmapHeader), width, -height, 1, 32)
@@ -74,8 +75,8 @@ def present(hwnd, frame, left, top):
         if not old:
             raise ct.WinError(ct.get_last_error())
         ct.memmove(bits, data, len(data))
-        if not user.UpdateLayeredWindow(hwnd, None, wt.POINT(left, top), wt.SIZE(width, height),
-                                        dc, wt.POINT(), 0, Blend(0, 0, 255, 1), 2):
+        if not user.UpdateLayeredWindow(hwnd, None, wt.POINT(round(left), round(top)), wt.SIZE(width, height),
+                                        dc, wt.POINT(), 0, Blend(0, 0, alpha_const, 1), 2):
             raise ct.WinError(ct.get_last_error())
     finally:
         if old:
@@ -83,3 +84,11 @@ def present(hwnd, frame, left, top):
         if bitmap:
             gdi.DeleteObject(bitmap)
         gdi.DeleteDC(dc)
+
+
+def update_transform(hwnd, left: int, top: int, opacity: int = 255):
+    """Hardware-composite layered window position and global alpha (~0.1ms) without re-uploading pixels."""
+    alpha_const = max(0, min(255, int(opacity)))
+    if not user.UpdateLayeredWindow(hwnd, None, wt.POINT(round(left), round(top)), None,
+                                    None, None, 0, Blend(0, 0, alpha_const, 1), 2):
+        raise ct.WinError(ct.get_last_error())

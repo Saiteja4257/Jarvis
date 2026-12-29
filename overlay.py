@@ -15,14 +15,15 @@ from pathlib import Path
 from tkinter import messagebox
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageTk
 
+import jarvis_config
 import layered_window
 
 WIDTH = 120
 HEIGHT = 132
-PILL_WIDTH = 588
-EXPANDED_WIDTH = 620
+PILL_WIDTH = 660
+EXPANDED_WIDTH = 692
 PAD_X = (EXPANDED_WIDTH - PILL_WIDTH) // 2
 PILL_CY = HEIGHT // 2
 CAPTION_TOP = 8 + HEIGHT - 2
@@ -30,10 +31,11 @@ CAPTION_MAX_W = 580
 SCALE = 4
 MIC_X, MIC_Y = 40, PILL_CY
 SPEAKER_X, SPEAKER_Y = 88, PILL_CY
-CLOSE_X, CLOSE_Y = 552, PILL_CY
-LIVE_RECT = (358, PILL_CY - 20, 508, PILL_CY + 20)
+LIVE_RECT = (392, PILL_CY - 20, 538, PILL_CY + 20)
+MENU_X, MENU_Y = 576, PILL_CY
+CLOSE_X, CLOSE_Y = 621, PILL_CY
 MASCOT_SIZE = 115
-MASCOT_PATH = Path(__file__).with_name("Curled Ultramarine Ribbon Mascot.png")
+MASCOT_PATH = jarvis_config.resource_path("Curled Ultramarine Ribbon Mascot.png")
 
 
 def _outer_bg_mask(cand: np.ndarray) -> np.ndarray:
@@ -560,6 +562,38 @@ def _draw_speaker_vector(canvas, draw, x, y, muted, hovered):
             draw.line(((x + 3.2)*s, (yy + 4.0)*s, (x + 10.4)*s, (yy - 4.0)*s), fill=col, width=round(2.6*s))
 
 
+def _draw_menu_vector(canvas, draw, x, y, menu_open, hovered):
+    s = SCALE
+    if menu_open:
+        stops = [
+            (0.0, (54, 82, 148, 255) if hovered else (38, 60, 114, 255)),
+            (1.0, (28, 44, 84, 255) if hovered else (22, 34, 66, 255)),
+        ]
+        rim_rgb, rim_a = (132, 178, 255), 185 if hovered else 145
+        fg = (255, 255, 255, 255)
+    elif hovered:
+        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
+        rim_rgb, rim_a = (240, 240, 245), 135
+        fg = (255, 255, 255, 255)
+    else:
+        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
+        rim_rgb, rim_a = (128, 128, 134), 72
+        fg = (245, 247, 252, 255)
+    _draw_bevel_disk(canvas, x, y, 19.0, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
+
+    half_w = 7.6
+    half_h = 1.25
+    rad = round(1.25 * s)
+    for dy_sh, col in ((1.1, (14, 14, 16, 220)), (0.0, fg)):
+        for bar_y in (-5.0, 0.0, 5.0):
+            cy_b = y + bar_y + dy_sh
+            draw.rounded_rectangle(
+                ((x - half_w) * s, (cy_b - half_h) * s, (x + half_w) * s, (cy_b + half_h) * s),
+                rad,
+                fill=col,
+            )
+
+
 def _draw_close_vector(canvas, draw, x, y, hovered):
     s = SCALE
     if hovered:
@@ -596,12 +630,13 @@ def _layout_coords(layout: str = "center") -> dict:
         "mic_x": MIC_X + lw_shift,
         "speaker_x": SPEAKER_X + lw_shift,
         "live_rect": (LIVE_RECT[0] + rw_shift, LIVE_RECT[1], LIVE_RECT[2] + rw_shift, LIVE_RECT[3]),
+        "menu_x": MENU_X + rw_shift,
         "close_x": CLOSE_X + rw_shift,
     }
 
 
-@lru_cache(maxsize=64)
-def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn, layout: str = "center"):
+@lru_cache(maxsize=96)
+def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn, layout: str = "center", menu_open: bool = False):
     """Render monochrome pure-black 3D wing controls + larger high-definition 1x typography for the given layout."""
     cfg = _layout_coords(layout)
     lw_s, rw_s = cfg["lw_shift"], cfg["rw_shift"]
@@ -627,7 +662,7 @@ def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn, l
     draw.ellipse(((119.5 + lw_s) * SCALE, (PILL_CY + 6) * SCALE, (127.5 + lw_s) * SCALE, (PILL_CY + 14) * SCALE), fill=(*dot_rgb, 255))
     draw.ellipse(((121.3 + lw_s) * SCALE, (PILL_CY + 7.4) * SCALE, (123.7 + lw_s) * SCALE, (PILL_CY + 9.8) * SCALE), fill=(255, 255, 255, 215))
 
-    # Right wing: matte charcoal toggled Live chip + Close 3D cap
+    # Right wing: matte charcoal toggled Live chip + Menu + Close 3D caps
     lx1, ly1, lx2, ly2 = cfg["live_rect"]
     if live:
         chip_stops = [
@@ -656,9 +691,10 @@ def _wings_1x(state: str, live: bool, muted: bool, mic_muted: bool, hover_btn, l
     draw.ellipse(((lx1 + 17) * SCALE, (PILL_CY - 3.2) * SCALE, (lx1 + 19.8) * SCALE, (PILL_CY - 0.4) * SCALE), fill=(255, 255, 255, 215))
 
     # Engraved vertical divider
-    div_x = lx2 + 14.5
+    div_x = lx2 + 12.0
     draw.line((div_x * SCALE, (PILL_CY - 16) * SCALE, div_x * SCALE, (PILL_CY + 16) * SCALE), fill=(18, 18, 20, 235), width=round(1.2*SCALE))
     draw.line(((div_x + 1.5) * SCALE, (PILL_CY - 16) * SCALE, (div_x + 1.5) * SCALE, (PILL_CY + 16) * SCALE), fill=(72, 72, 78, 125), width=SCALE)
+    _draw_menu_vector(canvas, draw, cfg["menu_x"], MENU_Y, menu_open, hover_btn == "menu")
     _draw_close_vector(canvas, draw, cfg["close_x"], CLOSE_Y, hover_btn == "close")
 
     # Downsample vectors cleanly with premultiplied RGBa, THEN draw crisp 1x HD typography
@@ -707,7 +743,7 @@ def _sliced_backdrop(cur_w: int, alpha_scale: float):
     return _slice_pill_image(_pill_backdrop_1x(PILL_WIDTH, 1.0), cur_w, alpha_scale)
 
 
-def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None, progress=None, bounce_y=0.0, blink=0.0, implode=0.0, layout: str = "center"):
+def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None, progress=None, bounce_y=0.0, blink=0.0, implode=0.0, layout: str = "center", menu_open: bool = False):
     if progress is None:
         progress = 1.0 if width > WIDTH else 0.0
     progress = max(0.0, min(1.08, float(progress)))
@@ -738,8 +774,8 @@ def render_frame(width, state, live, muted=True, mic_muted=False, hover_btn=None
 
         if progress > 0.14:
             wing_alpha = min(1.0, (progress - 0.14) / 0.55)
-            wing_hover = hover_btn if hover_btn in ("mic", "speaker", "live", "close") else None
-            part_a, part_b = _wings_1x(state, live, muted, mic_muted, wing_hover, layout)
+            wing_hover = hover_btn if hover_btn in ("mic", "speaker", "live", "menu", "close") else None
+            part_a, part_b = _wings_1x(state, live, muted, mic_muted, wing_hover, layout, menu_open)
             ctrl_w = vis_w - WIDTH
             wings = Image.new("RGBA", (vis_w, HEIGHT))
             if layout == "right":
@@ -1006,6 +1042,1499 @@ def render_caption(text: str, reveal_px: float | None = None) -> Image.Image:
     return out
 
 
+
+
+_MENU_RGBA = {
+    "bg_outer": (17, 18, 22, 255),
+    "bg_header": (21, 23, 28, 255),
+    "bg_sidebar": (20, 22, 27, 255),
+    "bg_content": (24, 26, 32, 255),
+    "bg_card": (29, 32, 39, 255),
+    "bg_card_hover": (37, 41, 50, 255),
+    "bg_pill": (33, 36, 44, 255),
+    "bg_pill_hover": (44, 48, 59, 255),
+    "bg_code": (17, 19, 24, 255),
+    "border": (46, 50, 61, 255),
+    "border_strong": (66, 73, 90, 255),
+    "accent": (37, 99, 235, 255),
+    "accent_hover": (29, 78, 216, 255),
+    "accent_soft": (22, 36, 66, 255),
+    "accent_border": (54, 98, 188, 255),
+    "danger_bg": (44, 23, 28, 255),
+    "danger_border": (118, 46, 56, 255),
+}
+
+_MENU_RGB = {
+    "accent_bright": (108, 166, 255),
+    "fg_main": (245, 248, 255),
+    "fg_sec": (190, 200, 218),
+    "fg_muted": (134, 143, 162),
+    "danger_fg": (252, 165, 165),
+}
+
+_GUIDE_CONTROLS = [
+    ("Hover", "Expand floating bar"),
+    ("Drag", "Move to any edge"),
+    ("Mic", "Mute / unmute voice"),
+    ("Speaker", "TTS vs Captions only"),
+    ("Live", "0.5 FPS vs On demand"),
+    ("Mascot", "Pause / resume session"),
+    ("Menu ≡", "Options & feature guide"),
+    ("Close ✕", "Exit or (0,0) failsafe"),
+]
+
+_GUIDE_STEPS = [
+    ("1", "Speak Commands Naturally", "English, Telugu & Tenglish supported. Jarvis acts first with brief captions.", '"Open YouTube"  •  "What is on my screen?"'),
+    ("2", "Chain Steps in One Sentence", "Jarvis queues multi-app requests sequentially and waits cleanly while apps load.", '"Open Spotify, play Shape of You, then open Notepad"'),
+    ("3", "Set Monitors (If X -> Do Y)", "Watch chats, Skip Ad buttons, app windows, or OCR text in the background.", '"Reply when a friend texts"  •  "Auto-click Skip Ad"'),
+    ("4", "Stop or Cancel Anytime", 'Say "Stop" to clear the queue, "Quit Jarvis" to exit, or cursor to top-left (0,0).', '"Stop doing that"  •  "Stop monitors"  •  "Quit Jarvis"'),
+]
+
+_FEATURES_CATALOG = [
+    (
+        "VOICE & VISION",
+        "Gemini Live Voice, Captions & Failover",
+        [
+            "Real-time 16 kHz voice + letter-by-letter floating captions (spoken Aoede TTS optional).",
+            "Live Screen (0.5 FPS) or On-Demand capture, 2-key failover & slow-network auto-reconnect.",
+        ],
+    ),
+    (
+        "UI CONTROL",
+        "UIA Automation, Windows OCR & Visual Tags",
+        [
+            "Clicks native controls & offscreen elements with 1st/2nd index and row anchoring (near).",
+            "Built-in Windows OCR + numbered [1][2] icon tags (click_tag) & coordinate fallback.",
+        ],
+    ),
+    (
+        "APPS & TABS",
+        "Fast App Launcher & Multi-Browser Control",
+        [
+            "Opens installed Windows apps (cached Start/PWA) or URLs in Chrome, Cốc Cốc, Edge, Brave, Firefox.",
+            "Waits while heavy apps open; lists, switches, closes, or clears inactive browser tabs.",
+        ],
+    ),
+    (
+        "SHORTCUTS & INPUT",
+        "Keyboard-First Hotkeys & Smart Typing",
+        [
+            "Prefers native hotkeys first (Ctrl+M, Ctrl+S, F2, Alt+Left) with automatic menu fallback.",
+            "Multi-line notes/poems, single-shot OTP/form guard & Indian English / Tenglish dictation.",
+        ],
+    ),
+    (
+        "MEDIA & VIDEO",
+        "Spotify, Streaming & Video Player Controls",
+        [
+            "Exact search & verified playback on Spotify, YouTube, Hotstar, Netflix, Prime & Reels.",
+            "Reliable Pause/Play, verified fullscreen, 10s skips, Mute/Unmute & volume sliders.",
+        ],
+    ),
+    (
+        "CHAT & FILES",
+        "WhatsApp, Messaging & Direct File Sending",
+        [
+            "Navigates WhatsApp, LinkedIn, Instagram DMs, Gmail, Slack, Teams, Discord & Telegram.",
+            "Finds files in Downloads/Documents/Desktop by name directly inside File Open dialogs.",
+        ],
+    ),
+    (
+        "MONITORS",
+        "Autonomous Background Rules (If X -> Do Y)",
+        [
+            "Auto-replies in WhatsApp chats (filtering call notices & quotes) or clicks Skip Ad.",
+            "Triggers actions on window/video open/close, OCR screen text, or AI visual events.",
+        ],
+    ),
+    (
+        "QUEUE & SAFETY",
+        "Sequential Task Queue, Agent Fallback & Failsafes",
+        [
+            "Runs compound multi-app sentences one step at a time, plus goal-planner fallback.",
+            'Instant "Stop" queue abort, "Quit Jarvis" exit & (0, 0) mouse-corner failsafe.',
+        ],
+    ),
+]
+
+_VOICE_EXAMPLES = [
+    ("Apps & Tabs", '"Open Spotify"   •   "Open Amazon in Chrome"   •   "Close inactive tabs"   •   "Go back"'),
+    ("Music & Video", '"Play Shape of You"   •   "Pause"   •   "Go fullscreen"   •   "Skip 30s ahead"   •   "Mute"'),
+    ("WhatsApp & Files", '"Open a chat and say hi"   •   "Roast in Tenglish"   •   "Send main.java"'),
+    ("Multi-Step & Apps", '"Open Notepad and write two poems"   •   "New slide"   •   "Book 8 PM near Prasad"'),
+    ("Monitors & Safety", '"Monitor a contact chat"   •   "Auto-click Skip Ad"   •   "Stop"   •   "Quit Jarvis"'),
+]
+
+_SHORTCUT_GROUPS = [
+    ("PowerPoint", "Ctrl+M (New Slide)  •  Ctrl+D (Duplicate)  •  F5 / Shift+F5 (Slideshow)  •  Del (Delete)"),
+    ("Notes / Paint", "Ctrl+N (New)  •  Ctrl+O (Open)  •  Ctrl+S (Save)  •  Ctrl+Z/Y (Undo/Redo)  •  Ctrl+F (Find)"),
+    ("Explorer & Web", "Ctrl+Shift+N (Folder)  •  F2 (Rename)  •  Alt+Left (Back)  •  Ctrl+L / Ctrl+T / Ctrl+W"),
+    ("YouTube & OS", "YouTube: /  k  m  j  l   •   Windows: Win+D (Desktop)  •  Win+E (Explorer)  •  Win+I (Settings)"),
+]
+
+@lru_cache(maxsize=512)
+def _ui_text_mask(
+    text: str,
+    height_px: int,
+    weight: int = 400,
+    max_width: int = 600,
+    align: str = "left",
+    font_name: str = "Segoe UI",
+) -> Image.Image:
+    """Render silky-smooth, zero-fringe text mask via 4x-supersampled GDI DrawTextW + LANCZOS downsample."""
+    if not text:
+        return Image.new("L", (1, max(1, height_px)), 0)
+    user32, gdi32 = _gdi_text_apis()
+    if not (user32 and gdi32):
+        f = _font(height_px * 3, bold=(weight >= 600), scaled=False)
+        box = f.getbbox(text) or (0, 0, 40, 40)
+        hi_m = Image.new("L", (max(3, box[2] - box[0] + 18), max(3, box[3] - box[1] + 18)), 0)
+        ImageDraw.Draw(hi_m).text((6, 4), text, font=f, fill=255)
+        return hi_m.resize((max(1, hi_m.width // 3), max(1, hi_m.height // 3)), Image.Resampling.LANCZOS)
+
+    ss = 4
+    flags = 0x0810  # DT_WORDBREAK | DT_NOPREFIX
+    if align == "center":
+        flags |= 0x0001  # DT_CENTER
+    hdc = gdi32.CreateCompatibleDC(None)
+    if not hdc:
+        raise ct.WinError(ct.get_last_error())
+    hfont = gdi32.CreateFontW(-(height_px * ss), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, font_name)
+    if not hfont:
+        gdi32.DeleteDC(hdc)
+        raise ct.WinError(ct.get_last_error())
+    old_font = gdi32.SelectObject(hdc, hfont)
+    hbmp = old_bmp = None
+    try:
+        rc = wt.RECT(0, 0, max(16, max_width) * ss, 2000 * ss)
+        user32.DrawTextW(hdc, text, -1, ct.byref(rc), flags | 0x0400)
+        tw = max(4, min(max(16, max_width), round((rc.right + 4 * ss) / ss)))
+        th = max(4, round((rc.bottom + 3 * ss) / ss))
+        w, h = tw * ss, th * ss
+        rc = wt.RECT(0, 0, w, h)
+        bmi = _BMIHeader(ct.sizeof(_BMIHeader), w, -h, 1, 32)
+        bits = ct.c_void_p()
+        hbmp = gdi32.CreateDIBSection(hdc, ct.byref(bmi), 0, ct.byref(bits), None, 0)
+        if not hbmp or not bits.value:
+            raise ct.WinError(ct.get_last_error())
+        old_bmp = gdi32.SelectObject(hdc, hbmp)
+        gdi32.PatBlt(hdc, 0, 0, w, h, 0x00000042)
+        gdi32.SetBkMode(hdc, 1)
+        gdi32.SetTextColor(hdc, 0x00FFFFFF)
+        user32.DrawTextW(hdc, text, -1, ct.byref(rc), flags)
+        buf = (ct.c_ubyte * (w * h * 4)).from_address(bits.value)
+        arr = np.frombuffer(buf, dtype=np.uint8).reshape((h, w, 4))
+        m_hi = Image.fromarray(arr[:, :, 1].copy(), mode="L")
+        return m_hi.resize((tw, th), Image.Resampling.LANCZOS)
+    finally:
+        if old_bmp:
+            gdi32.SelectObject(hdc, old_bmp)
+        if hbmp:
+            gdi32.DeleteObject(hbmp)
+        if old_font:
+            gdi32.SelectObject(hdc, old_font)
+        gdi32.DeleteObject(hfont)
+        gdi32.DeleteDC(hdc)
+
+
+def _draw_ui_text(
+    target: Image.Image,
+    xy: tuple[float, float],
+    text: str,
+    height_px: int,
+    rgb: tuple[int, int, int],
+    weight: int = 400,
+    max_width: int = 600,
+    align: str = "left",
+    fixed_width: int | None = None,
+) -> tuple[int, int]:
+    """Composite smooth 4x-supersampled GDI text onto target RGBA canvas and return (w, h)."""
+    mask = _ui_text_mask(text, height_px, weight=weight, max_width=max_width, align=align)
+    fg = Image.new("RGBA", mask.size, (*rgb, 0))
+    fg.putalpha(mask)
+    x = round(xy[0])
+    y = round(xy[1])
+    if align == "center" and fixed_width is not None:
+        x = round(xy[0] + max(0, fixed_width - mask.width) / 2)
+    target.alpha_composite(fg, (x, y))
+    return mask.size
+
+
+@lru_cache(maxsize=256)
+def _rounded_box_template_1x(
+    radius: int,
+    fill_rgba: tuple[int, int, int, int],
+    border_rgba: tuple[int, int, int, int] | None,
+    top_sheen_a: int = 0,
+) -> tuple[Image.Image, int]:
+    """Render a 4x-supersampled 9-slice corner/edge template for silky-smooth rounded boxes."""
+    s = SCALE
+    pad = max(3, radius + 3)
+    t_sz = pad * 2 + 1
+    hi = Image.new("RGBA", (t_sz * s, t_sz * s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(hi)
+    d.rounded_rectangle(
+        (0, 0, t_sz * s - 1, t_sz * s - 1),
+        radius * s,
+        fill=fill_rgba,
+        outline=border_rgba,
+        width=s if border_rgba else 0,
+    )
+    if top_sheen_a > 0:
+        sheen = Image.new("RGBA", (t_sz * s, t_sz * s), (0, 0, 0, 0))
+        ImageDraw.Draw(sheen).rounded_rectangle(
+            (s, s, t_sz * s - 1 - s, t_sz * s - 1 - s),
+            max(s, (radius - 1) * s),
+            outline=(255, 255, 255, top_sheen_a),
+            width=s,
+        )
+        sheen_mask = Image.new("L", (t_sz * s, t_sz * s), 0)
+        ImageDraw.Draw(sheen_mask).rectangle((0, 0, t_sz * s, max(2 * s, radius * s)), fill=255)
+        sheen.putalpha(ImageChops.darker(sheen.getchannel("A"), sheen_mask))
+        hi.alpha_composite(sheen)
+    tmpl = hi.convert("RGBa").resize((t_sz, t_sz), Image.Resampling.LANCZOS).convert("RGBA")
+    return tmpl, pad
+
+
+def _draw_rounded_card(
+    target: Image.Image,
+    box: tuple[int, int, int, int],
+    radius: int,
+    fill_rgba: tuple[int, int, int, int],
+    border_rgba: tuple[int, int, int, int] | None = None,
+    top_sheen_a: int = 0,
+) -> None:
+    """Draw a razor-sharp 4x-AA slightly-rounded rectangle onto target using 9-slice assembly."""
+    x1, y1, x2, y2 = (round(v) for v in box)
+    w, h = x2 - x1, y2 - y1
+    if w <= 2 or h <= 2:
+        return
+    r = max(2, min(round(radius), (w - 2) // 2, (h - 2) // 2))
+    tmpl, pad = _rounded_box_template_1x(r, fill_rgba, border_rgba, top_sheen_a)
+    t_sz = tmpl.width
+    if w < t_sz or h < t_sz:
+        # Direct 4x render for ultra-small pills
+        s = SCALE
+        hi = Image.new("RGBA", (w * s, h * s), (0, 0, 0, 0))
+        ImageDraw.Draw(hi).rounded_rectangle(
+            (0, 0, w * s - 1, h * s - 1),
+            r * s,
+            fill=fill_rgba,
+            outline=border_rgba,
+            width=s if border_rgba else 0,
+        )
+        small = hi.convert("RGBa").resize((w, h), Image.Resampling.LANCZOS).convert("RGBA")
+        target.alpha_composite(small, (x1, y1))
+        return
+
+    card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    # Corners
+    card.paste(tmpl.crop((0, 0, pad, pad)), (0, 0))
+    card.paste(tmpl.crop((t_sz - pad, 0, t_sz, pad)), (w - pad, 0))
+    card.paste(tmpl.crop((0, t_sz - pad, pad, t_sz)), (0, h - pad))
+    card.paste(tmpl.crop((t_sz - pad, t_sz - pad, t_sz, t_sz)), (w - pad, h - pad))
+    # Top & bottom edges
+    mid_w = w - 2 * pad
+    mid_h = h - 2 * pad
+    if mid_w > 0:
+        card.paste(tmpl.crop((pad, 0, pad + 1, pad)).resize((mid_w, pad), Image.Resampling.NEAREST), (pad, 0))
+        card.paste(tmpl.crop((pad, t_sz - pad, pad + 1, t_sz)).resize((mid_w, pad), Image.Resampling.NEAREST), (pad, h - pad))
+    if mid_h > 0:
+        card.paste(tmpl.crop((0, pad, pad, pad + 1)).resize((pad, mid_h), Image.Resampling.NEAREST), (0, pad))
+        card.paste(tmpl.crop((t_sz - pad, pad, t_sz, pad + 1)).resize((pad, mid_h), Image.Resampling.NEAREST), (w - pad, pad))
+    if mid_w > 0 and mid_h > 0:
+        card.paste(Image.new("RGBA", (mid_w, mid_h), fill_rgba), (pad, pad))
+    target.alpha_composite(card, (x1, y1))
+
+
+@lru_cache(maxsize=8)
+def _menu_mascot_badge(px_size: int) -> Image.Image:
+    """Return crisp circular-framed mini Ultramarine Mascot image for the Menu header."""
+    base = _mascot_static_1x(0)
+    return base.resize((px_size, px_size), Image.Resampling.LANCZOS)
+
+
+@lru_cache(maxsize=16)
+def _menu_switch_img(on: bool, w_px: int, h_px: int) -> Image.Image:
+    """Render a 4x-supersampled matte charcoal / ultramarine 3D pill toggle switch."""
+    s = SCALE
+    hi_w, hi_h = w_px * s, h_px * s
+    img = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
+    rad = (hi_h - 2 * s) // 2
+    if on:
+        stops = [(0.0, (48, 108, 245, 255)), (1.0, (29, 78, 216, 255))]
+        rim_rgb, rim_a = (130, 178, 255), 185
+        knob_stops = [(0.0, (255, 255, 255, 255)), (1.0, (218, 228, 248, 255))]
+        knob_cx = w_px - h_px * 0.5
+    else:
+        stops = [(0.0, (40, 43, 52, 255)), (1.0, (26, 28, 35, 255))]
+        rim_rgb, rim_a = (110, 118, 136), 95
+        knob_stops = [(0.0, (186, 192, 206, 255)), (1.0, (132, 138, 154, 255))]
+        knob_cx = h_px * 0.5
+    _draw_bevel_pill(img, (s, s, hi_w - s, hi_h - s), rad, stops, top_rim_alpha=rim_a, bot_rim_alpha=24, rim_rgb=rim_rgb)
+    _draw_bevel_disk(img, knob_cx, h_px * 0.5, max(4.0, h_px * 0.34), knob_stops, top_rim_alpha=150, rim_rgb=(255, 255, 255))
+    return img.convert("RGBa").resize((w_px, h_px), Image.Resampling.LANCZOS).convert("RGBA")
+
+
+@lru_cache(maxsize=24)
+def _menu_dot_img(rgb: tuple[int, int, int], size_px: int) -> Image.Image:
+    """Render crisp 4x-supersampled glowing status dot."""
+    s = SCALE
+    hi = size_px * s
+    img = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    pad = s
+    d.ellipse((pad, pad, hi - pad, hi - pad), fill=(*rgb, 255))
+    d.ellipse((hi * 0.28, hi * 0.22, hi * 0.52, hi * 0.46), fill=(255, 255, 255, 210))
+    return img.convert("RGBa").resize((size_px, size_px), Image.Resampling.LANCZOS).convert("RGBA")
+
+
+def _apply_dwm_rounded_style(win: tk.Misc, border_bgr: int = 0x003D322D, disable_os_anim: bool = False):
+    """Apply Windows 11 DWM rounded corners, bezel border, and optional OS transition disable; return HWND."""
+    if os.name != "nt":
+        return None
+    try:
+        win.update_idletasks()
+        user32 = ct.WinDLL("user32", use_last_error=True)
+        dwmapi = ct.WinDLL("dwmapi", use_last_error=True)
+        hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
+        if disable_os_anim:
+            no_anim = ct.c_int(1)  # DWMWA_TRANSITIONS_FORCEDISABLED
+            dwmapi.DwmSetWindowAttribute(hwnd, 3, ct.byref(no_anim), ct.sizeof(no_anim))
+        corner_pref = ct.c_int(2)  # DWMWCP_ROUND
+        dwmapi.DwmSetWindowAttribute(hwnd, 33, ct.byref(corner_pref), ct.sizeof(corner_pref))
+        bcol = ct.c_int(border_bgr)  # DWMWA_BORDER_COLOR
+        dwmapi.DwmSetWindowAttribute(hwnd, 34, ct.byref(bcol), ct.sizeof(bcol))
+        return hwnd
+    except Exception:
+        return None
+
+
+@lru_cache(maxsize=1)
+def _win32_window_anim_apis():
+    """Return cached typed (SetWindowPos, SetLayeredWindowAttributes) handles for 0.2ms slide+fade."""
+    if os.name != "nt":
+        return None, None
+    u32 = ct.WinDLL("user32", use_last_error=True)
+    u32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT]
+    u32.SetWindowPos.restype = wt.BOOL
+    u32.SetLayeredWindowAttributes.argtypes = [wt.HWND, wt.COLORREF, ct.c_ubyte, wt.DWORD]
+    u32.SetLayeredWindowAttributes.restype = wt.BOOL
+    return u32.SetWindowPos, u32.SetLayeredWindowAttributes
+
+
+
+
+def _place_hwnd_behind(hwnd_move, hwnd_above) -> None:
+    """Place hwnd_move directly beneath hwnd_above in Win32 z-order without stealing focus."""
+    if os.name != "nt" or not hwnd_move or not hwnd_above:
+        return
+    try:
+        u32 = ct.WinDLL("user32", use_last_error=True)
+        u32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT]
+        u32.SetWindowPos.restype = wt.BOOL
+        u32.SetWindowPos(hwnd_move, hwnd_above, 0, 0, 0, 0, 0x0013)  # SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+    except Exception:
+        pass
+
+
+
+class _MascotMenuPanel:
+    """4x-AA rendered, rounded-corner Mascot Menu & Guide panel with 120Hz eased smooth scrolling."""
+
+    TABS = (
+        ("how_to", "How to Use"),
+        ("features", "All Features"),
+        ("commands", "Voice & Shortcuts"),
+        ("about", "About"),
+    )
+
+    def __init__(self, overlay: "Overlay", initial_tab: str = "how_to", start_hidden: bool = False):
+        self.overlay = overlay
+        self.active_tab = initial_tab if any(t[0] == initial_tab for t in self.TABS) else "how_to"
+        self._closing = False
+        self._drag_origin = None
+        self._hover_hdr = None
+        self._hover_side = None
+        self._hover_tab = None
+        self._hover_view = None
+        self._hover_sb = False
+        self._last_hdr_key = None
+        self._last_side_key = None
+        self._last_tabs_key = None
+        self._last_sb_key = None
+        self._hdr_hits: list[tuple[int, int, int, int, str, object]] = []
+        self._side_hits: list[tuple[int, int, int, int, str, object]] = []
+        self._tab_hits: list[tuple[int, int, int, int, str]] = []
+        self._view_hits: list[tuple[int, int, int, int, str, object]] = []
+        self._tab_cache: dict[str, tuple[Image.Image, list[tuple[int, int, int, int, str, object]]]] = {}
+
+        # 120Hz smooth scroll state
+        self._scroll_y = 0.0
+        self._scroll_target = 0.0
+        self._max_scroll = 0.0
+        self._scroll_after_id = None
+        self._last_scroll_ts = time.monotonic()
+        self._sb_drag_origin = None
+
+        # Tk PhotoImage references (kept alive while shown)
+        self._hdr_photo = None
+        self._side_photo = None
+        self._tabs_photo = None
+        self._view_photo = None
+        self._sb_photo = None
+        self._view_hov_photo = None
+        self._hdr_pil = None
+        self._side_pil = None
+        self._tabs_pil = None
+        self._view_pil = None
+        self._sb_thumb_pil = None
+        self._start_hidden = start_hidden
+
+        root = overlay.root
+        try:
+            dpi = float(root.winfo_fpixels("1i"))
+        except Exception:
+            dpi = 96.0
+        self.scale = max(1.0, min(2.0, dpi / 96.0))
+        sw, sh = overlay._screen_size()
+
+        self.panel_w = max(min(sw - 16, 480), min(sw - self._px(24), self._px(600)))
+        self.sidebar_w = self._px(190)
+        self.hdr_h = self._px(58)
+        self.tabs_h = self._px(44)
+        self.sb_w = self._px(12)
+
+        # Compute exact sidebar height required so all 3 live switches + 4 options + safety footer fit unclipped
+        side_need = self._measure_sidebar_height()
+        max_h = max(360, sh - (overlay.top + HEIGHT + self._px(44)))
+        self.panel_h = min(max_h, max(self._px(498), self.hdr_h + side_need + 2))
+        self.body_h = self.panel_h - self.hdr_h - 3
+        self.right_w = self.panel_w - self.sidebar_w - 3
+        self.view_w = self.right_w - self.sb_w - self._px(4)
+        self.view_h = self.body_h - self.tabs_h - 1
+        self.content_pad = self._px(14)
+        self.card_w = self.view_w - self.content_pad * 2
+
+        # Scaled font heights in physical px
+        self.f_h1 = self._px(14.5)
+        self.f_h2 = self._px(13.0)
+        self.f_title = self._px(11.5)
+        self.f_body = self._px(10.5)
+        self.f_small = self._px(9.5)
+
+        win = self.win = tk.Toplevel(root)
+        win.withdraw()
+        win.title("Jarvis-Beta Menu")
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-alpha", 0.0 if start_hidden else 1.0)
+        win.configure(bg="#2d313c")
+
+        px_x, px_y = self._compute_position()
+        win.geometry(f"{self.panel_w}x{self.panel_h}+{px_x}+{px_y}")
+
+        shell = tk.Frame(win, bg="#111216")
+        shell.pack(fill="both", expand=True, padx=1, pady=1)
+
+        # 1. Header Canvas
+        self._hdr_canvas = tk.Canvas(
+            shell, width=self.panel_w - 2, height=self.hdr_h,
+            bg="#15171c", highlightthickness=0, bd=0,
+        )
+        self._hdr_canvas.pack(fill="x")
+        self._hdr_img_id = self._hdr_canvas.create_image(0, 0, anchor="nw")
+        self._hdr_canvas.bind("<Motion>", self._on_hdr_motion)
+        self._hdr_canvas.bind("<Leave>", lambda _e: self._set_hdr_hover(None))
+        self._hdr_canvas.bind("<Button-1>", self._on_hdr_press)
+        self._hdr_canvas.bind("<B1-Motion>", self._on_drag)
+        self._hdr_canvas.bind("<ButtonRelease-1>", self._on_hdr_release)
+
+        tk.Frame(shell, bg="#2b2f3a", height=1).pack(fill="x")
+
+        body = tk.Frame(shell, bg="#111216")
+        body.pack(fill="both", expand=True)
+
+        # 2. Sidebar Canvas
+        self._side_canvas = tk.Canvas(
+            body, width=self.sidebar_w, height=self.body_h,
+            bg="#14161b", highlightthickness=0, bd=0, cursor="hand2",
+        )
+        self._side_canvas.pack(side="left", fill="y")
+        self._side_img_id = self._side_canvas.create_image(0, 0, anchor="nw")
+        self._side_canvas.bind("<Motion>", self._on_side_motion)
+        self._side_canvas.bind("<Leave>", lambda _e: self._set_side_hover(None))
+        self._side_canvas.bind("<Button-1>", self._on_side_click)
+
+        tk.Frame(body, bg="#2b2f3a", width=1).pack(side="left", fill="y")
+
+        # 3. Right Content Area: Tabs Canvas + Viewport Canvas + Rounded Pill Scrollbar Canvas
+        right = tk.Frame(body, bg="#181a20")
+        right.pack(side="left", fill="both", expand=True)
+
+        self._tabs_canvas = tk.Canvas(
+            right, width=self.right_w, height=self.tabs_h,
+            bg="#181a20", highlightthickness=0, bd=0, cursor="hand2",
+        )
+        self._tabs_canvas.pack(fill="x")
+        self._tabs_img_id = self._tabs_canvas.create_image(0, 0, anchor="nw")
+        self._tabs_canvas.bind("<Motion>", self._on_tabs_motion)
+        self._tabs_canvas.bind("<Leave>", lambda _e: self._set_tabs_hover(None))
+        self._tabs_canvas.bind("<Button-1>", self._on_tabs_click)
+
+        tk.Frame(right, bg="#2b2f3a", height=1).pack(fill="x")
+
+        scroll_wrap = tk.Frame(right, bg="#181a20")
+        scroll_wrap.pack(fill="both", expand=True)
+
+        self._sb_canvas = tk.Canvas(
+            scroll_wrap, width=self.sb_w, height=self.view_h,
+            bg="#181a20", highlightthickness=0, bd=0, cursor="hand2",
+        )
+        self._sb_canvas.pack(side="right", fill="y", padx=(0, self._px(4)))
+        self._sb_img_id = self._sb_canvas.create_image(0, 0, anchor="nw")
+        self._sb_canvas.bind("<Enter>", lambda _e: self._set_sb_hover(True))
+        self._sb_canvas.bind("<Leave>", lambda _e: self._set_sb_hover(False))
+        self._sb_canvas.bind("<Button-1>", self._on_sb_press)
+        self._sb_canvas.bind("<B1-Motion>", self._on_sb_drag)
+        self._sb_canvas.bind("<ButtonRelease-1>", self._on_sb_release)
+
+        self._view_canvas = tk.Canvas(
+            scroll_wrap, width=self.view_w, height=self.view_h,
+            bg="#181a20", highlightthickness=0, bd=0, yscrollincrement=1,
+        )
+        self._view_canvas.pack(side="left", fill="both", expand=True)
+        self._tab_img_id = self._view_canvas.create_image(0, 0, anchor="nw")
+        self._view_hov_id = self._view_canvas.create_image(0, 0, anchor="nw")
+        self._view_canvas.bind("<Motion>", self._on_view_motion)
+        self._view_canvas.bind("<Leave>", lambda _e: self._set_view_hover(None))
+        self._view_canvas.bind("<Button-1>", self._on_view_click)
+
+        win.bind("<Escape>", lambda _e: self.overlay.close_menu())
+        win.bind("<Up>", lambda _e: self.scroll_by(-self._px(52)))
+        win.bind("<Down>", lambda _e: self.scroll_by(self._px(52)))
+        win.bind("<Prior>", lambda _e: self.scroll_by(-self.view_h * 0.80))
+        win.bind("<Next>", lambda _e: self.scroll_by(self.view_h * 0.80))
+        win.bind("<Home>", lambda _e: self.scroll_to(0.0))
+        win.bind("<End>", lambda _e: self.scroll_to(self._max_scroll))
+        win.protocol("WM_DELETE_WINDOW", self.overlay.close_menu)
+
+        self._wheel_bind_id = win.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
+        win.bind("<Destroy>", self._on_destroy, add="+")
+
+        self._sb_thumb_idle = None
+        self._sb_thumb_hover = None
+        self._total_scroll_h = float(self.view_h)
+        self._scroll_vel = 0.0
+
+        self._render_header(force=True)
+        self._render_sidebar(force=True)
+        self._render_tabs(force=True)
+        self.render_tab(self.active_tab)
+        self.hwnd = _apply_dwm_rounded_style(win, disable_os_anim=True)
+        # Deiconify and pre-paint child canvases cleanly while alpha=0 so zero blank-background flash occurs
+        if not start_hidden:
+            self.reveal(alpha=1.0, focus=True)
+        else:
+            try:
+                win.deiconify()
+                _place_hwnd_behind(self.hwnd, self.overlay.hwnd)
+                win.update()
+            except Exception:
+                pass
+
+    def _px(self, logical_px: float) -> int:
+        return max(1, round(logical_px * self.scale))
+
+    def _measure_sidebar_height(self) -> int:
+        return (
+            self._px(10)
+            + self._px(14) + self._px(6)
+            + 3 * (self._px(44) + self._px(6))
+            + self._px(10)
+            + self._px(14) + self._px(6)
+            + 4 * (self._px(42) + self._px(6))
+            + self._px(8)
+            + self._px(44)
+            + self._px(12)
+        )
+
+    def _compute_position(self) -> tuple[int, int]:
+        sw, sh = self.overlay._screen_size()
+        center_x = self.overlay.mascot_x + WIDTH // 2
+        x = max(12, min(max(12, sw - self.panel_w - 12), center_x - self.panel_w // 2))
+        below_y = self.overlay.top + HEIGHT + 4
+        if below_y + self.panel_h > sh - 48 and (self.overlay.top - self.panel_h - 6) >= 8:
+            y = self.overlay.top - self.panel_h - 6
+        else:
+            y = min(max(8, sh - self.panel_h - 44), below_y)
+        return x, y
+
+
+    def reveal(self, alpha: float = 1.0, focus: bool = True) -> None:
+        if self._closing or not self.is_alive():
+            return
+        try:
+            px, py = self._compute_position()
+            self.set_transform(px, py, round(max(0.0, min(1.0, alpha)) * 255))
+            if not self.win.winfo_viewable():
+                self.win.deiconify()
+            self.win.attributes("-topmost", True)
+            self.win.lift()
+            if focus:
+                self.win.focus_force()
+            self.win.update()
+        except Exception:
+            pass
+
+    def set_transform(self, x: int, y: int, opacity: int) -> None:
+        if self._closing or not self.is_alive():
+            return
+        hwnd = getattr(self, "hwnd", None)
+        op = max(0, min(255, int(opacity)))
+        if os.name == "nt" and hwnd:
+            set_pos, set_lwa = _win32_window_anim_apis()
+            if set_pos and set_lwa:
+                set_pos(hwnd, 0, round(x), round(y), 0, 0, 0x0015)  # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                set_lwa(hwnd, 0, op, 2)  # LWA_ALPHA = 2
+                return
+        try:
+            self.win.geometry(f"+{round(x)}+{round(y)}")
+            self.win.attributes("-alpha", op / 255.0)
+        except Exception:
+            pass
+
+    def hide(self) -> None:
+        if not self.is_alive():
+            return
+        try:
+            self.win.withdraw()
+        except Exception:
+            pass
+
+    def current_box(self) -> tuple[int, int, int, int]:
+        try:
+            if self.win and self.win.winfo_exists() and self.win.winfo_viewable():
+                return self.win.winfo_x(), self.win.winfo_y(), self.panel_w, self.panel_h
+        except Exception:
+            pass
+        px, py = self._compute_position()
+        return px, py, self.panel_w, self.panel_h
+
+    def capture_composite(self) -> Image.Image:
+        """Assemble full crisp rounded RGBA composite of the Menu panel for Genie transitions."""
+        comp = Image.new("RGBA", (self.panel_w, self.panel_h), (17, 18, 22, 255))
+        d = ImageDraw.Draw(comp)
+        d.rectangle((0, 0, self.panel_w - 1, self.panel_h - 1), outline=(45, 49, 60, 255), width=1)
+        if self._hdr_pil is not None:
+            comp.alpha_composite(self._hdr_pil, (1, 1))
+        div_y = 1 + self.hdr_h
+        d.line((1, div_y, self.panel_w - 2, div_y), fill=(43, 47, 58, 255), width=1)
+        body_y = div_y + 1
+        if self._side_pil is not None:
+            comp.alpha_composite(self._side_pil, (1, body_y))
+        div_x = 1 + self.sidebar_w
+        d.line((div_x, body_y, div_x, self.panel_h - 2), fill=(43, 47, 58, 255), width=1)
+        rx = div_x + 1
+        if self._tabs_pil is not None:
+            comp.alpha_composite(self._tabs_pil, (rx, body_y))
+        tdiv_y = body_y + self.tabs_h
+        d.line((rx, tdiv_y, self.panel_w - 2, tdiv_y), fill=(43, 47, 58, 255), width=1)
+        vy = tdiv_y + 1
+        if self._view_pil is not None:
+            sy0 = max(0, min(max(0, self._view_pil.height - self.view_h), round(self._scroll_y)))
+            vis = self._view_pil.crop((0, sy0, self.view_w, min(self._view_pil.height, sy0 + self.view_h))).convert("RGBA")
+            comp.alpha_composite(vis, (rx, vy))
+        metrics = self._scrollbar_metrics()
+        if metrics is not None and self._sb_thumb_pil is not None:
+            ty, _ = metrics
+            sx = self.panel_w - 1 - self._px(4) - self.sb_w
+            comp.alpha_composite(self._sb_thumb_pil, (sx, vy + ty))
+
+        # Apply subtle rounded outer mask matching Windows 11 card corners
+        mask = Image.new("L", (self.panel_w, self.panel_h), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, self.panel_w - 1, self.panel_h - 1), self._px(7), fill=255)
+        comp.putalpha(mask)
+        return comp
+
+    def sync_position(self) -> None:
+        if self._closing or not self.is_alive() or self._drag_origin is not None:
+            return
+        x, y = self._compute_position()
+        try:
+            self.win.geometry(f"+{x}+{y}")
+        except Exception:
+            pass
+
+    def is_alive(self) -> bool:
+        try:
+            return bool(self.win and self.win.winfo_exists())
+        except Exception:
+            return False
+
+    def destroy(self) -> None:
+        self._closing = True
+        if self._scroll_after_id is not None:
+            try:
+                self.win.after_cancel(self._scroll_after_id)
+            except Exception:
+                pass
+            self._scroll_after_id = None
+        try:
+            if getattr(self, "_wheel_bind_id", None) and self.win:
+                self.win.unbind_all("<MouseWheel>")
+        except Exception:
+            pass
+        try:
+            if self.win and self.win.winfo_exists():
+                self.win.destroy()
+        except Exception:
+            pass
+
+    def _on_destroy(self, event) -> None:
+        if event.widget is self.win:
+            self._closing = True
+            self._tab_cache.clear()
+            try:
+                self.win.unbind_all("<MouseWheel>")
+            except Exception:
+                pass
+
+    # --- Header Render & Events ---
+    def _render_header(self, force: bool = False) -> None:
+        if self._closing or not self.is_alive():
+            return
+        sess = self.overlay.session
+        raw_state = ("Stopping" if sess.stop.is_set() else (sess.state or "Standby")) if sess else "Standby"
+        st_display = "Mic muted" if (self.overlay.mic_muted and raw_state in ("Listening", "Standby")) else raw_state
+        net_warn = self.overlay._cap_text if (self.overlay._cap_persist and self.overlay._cap_text) else ""
+        keys_cnt = len(jarvis_config.load_gemini_keys())
+        key = (st_display, raw_state, self.overlay.live, self.overlay.mic_muted, net_warn, keys_cnt, self._hover_hdr)
+        if not force and key == self._last_hdr_key:
+            return
+        self._last_hdr_key = key
+
+        w, h = self.panel_w - 2, self.hdr_h
+        img = Image.new("RGBA", (w, h), _MENU_RGBA["bg_header"])
+        ImageDraw.Draw(img).line((0, 0, w, 0), fill=(70, 76, 92, 255), width=1)
+
+        pad_x = self._px(14)
+        badge_sz = self._px(30)
+        badge_y = (h - badge_sz) // 2
+        img.alpha_composite(_menu_mascot_badge(badge_sz), (pad_x, badge_y))
+
+        tx = pad_x + badge_sz + self._px(10)
+        ty = self._px(8)
+        tw, _ = _draw_ui_text(img, (tx, ty), "JARVIS-BETA", self._px(12.5), _MENU_RGB["fg_main"], weight=700, max_width=240)
+
+        model_name = getattr(self.overlay.args, "model", None) or "gemini-4-live"
+        m_pad_x, m_pad_y = self._px(7), self._px(2)
+        m_mask = _ui_text_mask(model_name, self._px(9.5), weight=600, max_width=180)
+        mx = tx + tw + self._px(8)
+        mw = m_mask.width + m_pad_x * 2
+        mh = m_mask.height + m_pad_y * 2
+        my = ty + max(0, (self._px(15) - mh) // 2)
+        _draw_rounded_card(img, (mx, my, mx + mw, my + mh), self._px(6), _MENU_RGBA["accent_soft"], _MENU_RGBA["accent_border"], top_sheen_a=28)
+        _draw_ui_text(img, (mx + m_pad_x, my + m_pad_y), model_name, self._px(9.5), _MENU_RGB["accent_bright"], weight=600, max_width=180)
+
+        sub_y = ty + self._px(20)
+        dot_sz = self._px(8)
+        if net_warn or self.overlay.mic_muted:
+            dot_col = (251, 191, 36)
+        elif raw_state in ("Standby", "Stopping"):
+            dot_col = (136, 142, 156)
+        else:
+            dot_col = (255, 255, 255)
+        img.alpha_composite(_menu_dot_img(dot_col, dot_sz), (tx, sub_y + self._px(4)))
+        sub_txt = f"{st_display}  •  {net_warn}" if net_warn else f"{st_display}  •  {'Live screen' if self.overlay.live else 'On demand'}"
+        _draw_ui_text(img, (tx + dot_sz + self._px(6), sub_y), sub_txt, self._px(10.0), _MENU_RGB["fg_sec"], weight=400, max_width=360)
+
+        self._hdr_hits = []
+        close_sz = self._px(28)
+        cx1 = w - pad_x - close_sz
+        cy1 = (h - close_sz) // 2
+        c_fill = _MENU_RGBA["bg_pill_hover"] if self._hover_hdr == "close" else _MENU_RGBA["bg_pill"]
+        _draw_rounded_card(img, (cx1, cy1, cx1 + close_sz, cy1 + close_sz), self._px(8), c_fill, _MENU_RGBA["border_strong"], top_sheen_a=36)
+        c_mask = _ui_text_mask("✕", self._px(11.0), weight=700, max_width=40)
+        _draw_ui_text(
+            img,
+            (cx1 + (close_sz - c_mask.width) // 2, cy1 + (close_sz - c_mask.height) // 2),
+            "✕", self._px(11.0), _MENU_RGB["fg_main"], weight=700, max_width=40,
+        )
+        self._hdr_hits.append((cx1, cy1, cx1 + close_sz, cy1 + close_sz, "close", self.overlay.close_menu))
+
+        keys_txt = f"{keys_cnt} Key{'s' if keys_cnt != 1 else ''} Ready" if keys_cnt else "Set API Keys"
+        k_mask = _ui_text_mask(keys_txt, self._px(9.5), weight=600, max_width=180)
+        kw = k_mask.width + self._px(18)
+        kh = self._px(26)
+        kx1 = cx1 - self._px(8) - kw
+        ky1 = (h - kh) // 2
+        k_fill = _MENU_RGBA["bg_pill_hover"] if self._hover_hdr == "keys" else _MENU_RGBA["bg_pill"]
+        _draw_rounded_card(img, (kx1, ky1, kx1 + kw, ky1 + kh), self._px(8), k_fill, _MENU_RGBA["border_strong"], top_sheen_a=28)
+        _draw_ui_text(
+            img,
+            (kx1 + (kw - k_mask.width) // 2, ky1 + (kh - k_mask.height) // 2),
+            keys_txt, self._px(9.5), _MENU_RGB["fg_sec"], weight=600, max_width=180,
+        )
+        self._hdr_hits.append((kx1, ky1, kx1 + kw, ky1 + kh, "keys", self.overlay._open_key_setup))
+
+        self._hdr_pil = img
+        self._hdr_photo = ImageTk.PhotoImage(img)
+        self._hdr_canvas.itemconfigure(self._hdr_img_id, image=self._hdr_photo)
+
+    def _hit_in_list(self, hits, x: float, y: float):
+        for item in hits:
+            if item[0] <= x <= item[2] and item[1] <= y <= item[3]:
+                return item
+        return None
+
+    def _set_hdr_hover(self, hid) -> None:
+        if hid != self._hover_hdr:
+            self._hover_hdr = hid
+            self._hdr_canvas.configure(cursor="hand2" if hid else "fleur")
+            self._render_header()
+
+    def _on_hdr_motion(self, event) -> None:
+        hit = self._hit_in_list(self._hdr_hits, event.x, event.y)
+        self._set_hdr_hover(hit[4] if hit else None)
+
+    def _on_hdr_press(self, event) -> None:
+        hit = self._hit_in_list(self._hdr_hits, event.x, event.y)
+        if hit:
+            self._drag_origin = None
+            return
+        self._drag_origin = (event.x_root, event.y_root, self.win.winfo_x(), self.win.winfo_y())
+
+    def _on_drag(self, event) -> None:
+        if not self._drag_origin or not self.is_alive():
+            return
+        sx, sy, wx, wy = self._drag_origin
+        sw, sh = self.overlay._screen_size()
+        nx = max(4, min(max(4, sw - self.panel_w - 4), wx + (event.x_root - sx)))
+        ny = max(4, min(max(4, sh - self.panel_h - 36), wy + (event.y_root - sy)))
+        self.win.geometry(f"+{nx}+{ny}")
+
+    def _on_hdr_release(self, event) -> None:
+        was_drag = self._drag_origin is not None
+        self._drag_origin = None
+        if not was_drag:
+            hit = self._hit_in_list(self._hdr_hits, event.x, event.y)
+            if hit:
+                hit[5]()
+
+    # --- Sidebar Render & Events ---
+    def _render_sidebar(self, force: bool = False) -> None:
+        if self._closing or not self.is_alive():
+            return
+        key = (self.overlay.mic_muted, self.overlay.muted, self.overlay.live, self._hover_side, self.body_h)
+        if not force and key == self._last_side_key:
+            return
+        self._last_side_key = key
+
+        w, h = self.sidebar_w, self.body_h
+        img = Image.new("RGBA", (w, h), _MENU_RGBA["bg_sidebar"])
+        pad = self._px(10)
+        cw = w - pad * 2
+        y = self._px(10)
+        self._side_hits = []
+
+        _draw_ui_text(img, (pad + self._px(2), y), "LIVE CONTROLS", self._px(9.0), _MENU_RGB["fg_muted"], weight=700, max_width=cw)
+        y += self._px(18)
+
+        sw_w, sw_h = self._px(30), self._px(17)
+        sw_on = _menu_switch_img(True, sw_w, sw_h)
+        sw_off = _menu_switch_img(False, sw_w, sw_h)
+
+        toggles = [
+            ("mic", "Microphone", "Listening" if not self.overlay.mic_muted else "Muted", not self.overlay.mic_muted, self.overlay.toggle_mic),
+            ("speaker", "Spoken Replies", "Voice + Captions" if not self.overlay.muted else "Captions only", not self.overlay.muted, self.overlay.toggle_speaker),
+            ("live", "Live Screen", "0.5 FPS stream" if self.overlay.live else "On demand", bool(self.overlay.live), self.overlay.toggle_live),
+        ]
+        card_h = self._px(44)
+        for tid, title_t, sub_t, is_on, cb in toggles:
+            hov = self._hover_side == tid
+            fill = _MENU_RGBA["bg_card_hover"] if hov else _MENU_RGBA["bg_card"]
+            bdr = _MENU_RGBA["border_strong"] if hov else _MENU_RGBA["border"]
+            _draw_rounded_card(img, (pad, y, pad + cw, y + card_h), self._px(9), fill, bdr, top_sheen_a=24)
+            _draw_ui_text(img, (pad + self._px(10), y + self._px(6)), title_t, self._px(10.5), _MENU_RGB["fg_main"], weight=600, max_width=cw - sw_w - self._px(20))
+            _draw_ui_text(img, (pad + self._px(10), y + self._px(23)), sub_t, self._px(9.0), _MENU_RGB["fg_muted"], weight=400, max_width=cw - sw_w - self._px(20))
+            img.alpha_composite(sw_on if is_on else sw_off, (pad + cw - sw_w - self._px(10), y + (card_h - sw_h) // 2))
+            self._side_hits.append((pad, y, pad + cw, y + card_h, tid, cb))
+            y += card_h + self._px(6)
+
+        y += self._px(2)
+        ImageDraw.Draw(img).line((pad, y, pad + cw, y), fill=(42, 46, 56, 255), width=1)
+        y += self._px(8)
+
+        _draw_ui_text(img, (pad + self._px(2), y), "MENU OPTIONS", self._px(9.0), _MENU_RGB["fg_muted"], weight=700, max_width=cw)
+        y += self._px(18)
+
+        actions = [
+            ("keys", "Update API Keys...", "Primary & Backup keys", self.overlay._open_key_setup, False),
+            ("reconnect", "Reconnect Session", "Restart voice & vision", self.overlay.reconnect_session, False),
+            ("about", "About Jarvis-Beta", "Credits & config paths", lambda: self.render_tab("about"), False),
+            ("quit", "Quit Jarvis", "Close cleanly now", self.overlay.quit, True),
+        ]
+        act_h = self._px(42)
+        for aid, title_t, sub_t, cb, danger in actions:
+            hov = self._hover_side == aid
+            if danger:
+                fill = _MENU_RGBA["danger_bg"] if hov else _MENU_RGBA["bg_pill"]
+                bdr = _MENU_RGBA["danger_border"]
+                fg_t = _MENU_RGB["danger_fg"]
+            else:
+                fill = _MENU_RGBA["bg_pill_hover"] if hov else _MENU_RGBA["bg_pill"]
+                bdr = _MENU_RGBA["border_strong"] if hov else _MENU_RGBA["border"]
+                fg_t = _MENU_RGB["fg_main"]
+            _draw_rounded_card(img, (pad, y, pad + cw, y + act_h), self._px(9), fill, bdr, top_sheen_a=22)
+            _draw_ui_text(img, (pad + self._px(10), y + self._px(5)), title_t, self._px(10.5), fg_t, weight=600, max_width=cw - self._px(18))
+            _draw_ui_text(img, (pad + self._px(10), y + self._px(22)), sub_t, self._px(9.0), _MENU_RGB["fg_muted"], weight=400, max_width=cw - self._px(18))
+            self._side_hits.append((pad, y, pad + cw, y + act_h, aid, cb))
+            y += act_h + self._px(6)
+
+        foot_h = self._px(42)
+        foot_y = max(y + self._px(2), h - foot_h - self._px(10))
+        if foot_y + foot_h <= h - 2:
+            _draw_rounded_card(img, (pad, foot_y, pad + cw, foot_y + foot_h), self._px(9), _MENU_RGBA["bg_code"], _MENU_RGBA["border"], top_sheen_a=12)
+            _draw_ui_text(img, (pad + self._px(9), foot_y + self._px(5)), "Failsafe: Cursor -> top-left (0,0)", self._px(9.0), _MENU_RGB["fg_muted"], weight=400, max_width=cw - self._px(16))
+            _draw_ui_text(img, (pad + self._px(9), foot_y + self._px(21)), 'Interrupt: Say "Stop" anytime', self._px(9.0), _MENU_RGB["fg_muted"], weight=400, max_width=cw - self._px(16))
+
+        self._side_pil = img
+        self._side_photo = ImageTk.PhotoImage(img)
+        self._side_canvas.itemconfigure(self._side_img_id, image=self._side_photo)
+
+    def _set_side_hover(self, sid) -> None:
+        if sid != self._hover_side:
+            self._hover_side = sid
+            self._render_sidebar()
+
+    def _on_side_motion(self, event) -> None:
+        hit = self._hit_in_list(self._side_hits, event.x, event.y)
+        self._set_side_hover(hit[4] if hit else None)
+
+    def _on_side_click(self, event) -> None:
+        hit = self._hit_in_list(self._side_hits, event.x, event.y)
+        if hit:
+            hit[5]()
+
+    # --- Tabs Render & Events ---
+    def _render_tabs(self, force: bool = False) -> None:
+        if self._closing or not self.is_alive():
+            return
+        key = (self.active_tab, self._hover_tab, self.right_w)
+        if not force and key == self._last_tabs_key:
+            return
+        self._last_tabs_key = key
+
+        w, h = self.right_w, self.tabs_h
+        img = Image.new("RGBA", (w, h), _MENU_RGBA["bg_content"])
+        x = self._px(14)
+        gap = self._px(7)
+        th = self._px(28)
+        ty = (h - th) // 2
+        self._tab_hits = []
+
+        for tid, label in self.TABS:
+            t_mask = _ui_text_mask(label, self._px(10.0), weight=600, max_width=180)
+            tw = t_mask.width + self._px(20)
+            is_act = tid == self.active_tab
+            is_hov = tid == self._hover_tab
+            if is_act:
+                fill = _MENU_RGBA["accent_soft"]
+                bdr = _MENU_RGBA["accent_border"]
+                fg = _MENU_RGB["fg_main"]
+            elif is_hov:
+                fill = _MENU_RGBA["bg_pill_hover"]
+                bdr = _MENU_RGBA["border_strong"]
+                fg = _MENU_RGB["fg_main"]
+            else:
+                fill = _MENU_RGBA["bg_pill"]
+                bdr = _MENU_RGBA["border"]
+                fg = _MENU_RGB["fg_sec"]
+            _draw_rounded_card(img, (x, ty, x + tw, ty + th), self._px(8), fill, bdr, top_sheen_a=28)
+            _draw_ui_text(
+                img,
+                (x + (tw - t_mask.width) // 2, ty + (th - t_mask.height) // 2),
+                label, self._px(10.0), fg, weight=600, max_width=180,
+            )
+            self._tab_hits.append((x, ty, x + tw, ty + th, tid))
+            x += tw + gap
+
+        self._tabs_pil = img
+        self._tabs_photo = ImageTk.PhotoImage(img)
+        self._tabs_canvas.itemconfigure(self._tabs_img_id, image=self._tabs_photo)
+
+    def _set_tabs_hover(self, tid) -> None:
+        if tid != self._hover_tab:
+            self._hover_tab = tid
+            self._render_tabs()
+
+    def _on_tabs_motion(self, event) -> None:
+        hit = self._hit_in_list(self._tab_hits, event.x, event.y)
+        self._set_tabs_hover(hit[4] if hit else None)
+
+    def _on_tabs_click(self, event) -> None:
+        hit = self._hit_in_list(self._tab_hits, event.x, event.y)
+        if hit and hit[4] != self.active_tab:
+            self.render_tab(hit[4])
+
+    # --- Concise, Airy Tab Surfaces (4x-AA Rounded Cards + 4x-GDI Smooth Text) ---
+    def _build_tab_surface(self, tab_id: str) -> tuple[Image.Image, list[tuple[int, int, int, int, str, object]]]:
+        if tab_id in self._tab_cache:
+            return self._tab_cache[tab_id]
+
+        w = self.view_w
+        pad = self.content_pad
+        cw = self.card_w
+        r_card = self._px(10)
+        r_pill = self._px(7)
+        r_tag = self._px(6)
+        inner_pad = self._px(11)
+        inner_w = cw - inner_pad * 2
+        ops: list = []
+        hits: list[tuple[int, int, int, int, str, object]] = []
+        y = self._px(12)
+
+        def measure(txt: str, px: int, wt: int, mw: int) -> tuple[int, int]:
+            m = _ui_text_mask(txt, px, weight=wt, max_width=mw)
+            return m.width, m.height
+
+        def add_section_hdr(title: str) -> None:
+            nonlocal y
+            _, th = measure(title, self.f_h2, 700, cw)
+            ops.append(("text", pad, y, title, self.f_h2, _MENU_RGB["fg_main"], 700, cw))
+            y += th + self._px(7)
+
+        def add_cta_button(bx: int, by: int, label: str, primary: bool, bid: str, cb) -> int:
+            tw, th = measure(label, self.f_small, 700, 320)
+            bw = tw + self._px(22)
+            bh = th + self._px(11)
+            fill = _MENU_RGBA["accent"] if primary else _MENU_RGBA["bg_pill"]
+            bdr = _MENU_RGBA["accent_border"] if primary else _MENU_RGBA["border_strong"]
+            fg = (255, 255, 255) if primary else _MENU_RGB["fg_main"]
+            ops.append(("rect", (bx, by, bx + bw, by + bh), r_pill, fill, bdr, 30))
+            ops.append(("text", bx + (bw - tw) // 2, by + (bh - th) // 2, label, self.f_small, fg, 700, 320))
+            hits.append((bx, by, bx + bw, by + bh, bid, cb))
+            return bw
+
+        if tab_id == "how_to":
+            cy = y
+            sy = cy + inner_pad
+            hero_t = "Speak naturally — Jarvis acts directly on your PC and shows short captions under the mascot."
+            _, h1 = measure(hero_t, self.f_body, 400, inner_w)
+            cues = "White glow = Active   •   Dim = Standby   •   Slow network = Auto-reconnecting"
+            _, h2 = measure(cues, self.f_small, 400, inner_w)
+            h_end = sy + h1 + self._px(5) + h2 + inner_pad
+            ops.append(("rect", (pad, cy, pad + cw, h_end), r_card, _MENU_RGBA["accent_soft"], _MENU_RGBA["accent_border"], 34))
+            ops.append(("text", pad + inner_pad, sy, hero_t, self.f_body, _MENU_RGB["fg_main"], 400, inner_w))
+            ops.append(("text", pad + inner_pad, sy + h1 + self._px(5), cues, self.f_small, _MENU_RGB["accent_bright"], 600, inner_w))
+            y = h_end + self._px(12)
+
+            add_section_hdr("Quick Start")
+            for num, title, desc, example in _GUIDE_STEPS:
+                cy = y
+                sy = cy + inner_pad
+                c_ops = []
+                bw, bh = self._px(20), self._px(19)
+                nw, nh = measure(num, self.f_small, 700, bw)
+                c_ops.append(("rect", (pad + inner_pad, sy, pad + inner_pad + bw, sy + bh), r_tag, _MENU_RGBA["accent"], _MENU_RGBA["accent_border"], 26))
+                c_ops.append(("text", pad + inner_pad + (bw - nw) // 2, sy + (bh - nh) // 2, num, self.f_small, (255, 255, 255), 700, bw))
+
+                tx = pad + inner_pad + bw + self._px(8)
+                _, t_h = measure(title, self.f_title, 700, inner_w - bw - self._px(10))
+                c_ops.append(("text", tx, sy + max(0, (bh - t_h) // 2), title, self.f_title, _MENU_RGB["fg_main"], 700, inner_w - bw - self._px(10)))
+                sy += max(bh, t_h) + self._px(4)
+
+                _, d_h = measure(desc, self.f_small, 400, inner_w)
+                c_ops.append(("text", pad + inner_pad, sy, desc, self.f_small, _MENU_RGB["fg_sec"], 400, inner_w))
+                sy += d_h + self._px(3)
+
+                _, ex_h = measure(example, self.f_small, 600, inner_w)
+                c_ops.append(("text", pad + inner_pad, sy, example, self.f_small, _MENU_RGB["accent_bright"], 600, inner_w))
+                sy += ex_h + inner_pad
+
+                ops.append(("rect", (pad, cy, pad + cw, sy), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+                ops.extend(c_ops)
+                y = sy + self._px(7)
+
+            y += self._px(4)
+            add_section_hdr("Mascot Bar Controls")
+            cy = y
+            sy = cy + inner_pad
+            grid_ops = []
+            col_gap = self._px(10)
+            col_w = (inner_w - col_gap) // 2
+            badge_w = self._px(58)
+            badge_h = self._px(21)
+            for idx in range(0, len(_GUIDE_CONTROLS), 2):
+                if idx > 0:
+                    sy += badge_h + self._px(7)
+                for col_i in range(2):
+                    if idx + col_i >= len(_GUIDE_CONTROLS):
+                        break
+                    badge, desc = _GUIDE_CONTROLS[idx + col_i]
+                    bx = pad + inner_pad + col_i * (col_w + col_gap)
+                    bt_w, bt_h = measure(badge, self.f_small, 700, badge_w)
+                    grid_ops.append(("rect", (bx, sy, bx + badge_w, sy + badge_h), r_tag, _MENU_RGBA["bg_pill"], _MENU_RGBA["border_strong"], 20))
+                    grid_ops.append(("text", bx + (badge_w - bt_w) // 2, sy + (badge_h - bt_h) // 2, badge, self.f_small, _MENU_RGB["accent_bright"], 700, badge_w))
+                    dx = bx + badge_w + self._px(7)
+                    dw = col_w - badge_w - self._px(7)
+                    _, dh = measure(desc, self.f_small, 400, dw)
+                    grid_ops.append(("text", dx, sy + max(0, (badge_h - dh) // 2), desc, self.f_small, _MENU_RGB["fg_sec"], 400, dw))
+            sy += badge_h + inner_pad
+            ops.append(("rect", (pad, cy, pad + cw, sy), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+            ops.extend(grid_ops)
+            y = sy + self._px(11)
+
+            bw1 = add_cta_button(pad, y, "View All Features ->", True, "cta_features", lambda: self.render_tab("features"))
+            add_cta_button(pad + bw1 + self._px(8), y, "Voice & Shortcuts ->", False, "cta_commands", lambda: self.render_tab("commands"))
+            y += self._px(34)
+
+        elif tab_id == "features":
+            add_section_hdr("All Jarvis-Beta Features")
+            for tag, title, bullets in _FEATURES_CATALOG:
+                cy = y
+                sy = cy + inner_pad
+                f_ops = []
+
+                tw, th = measure(tag, self.f_small, 700, 160)
+                t_pw, t_ph = tw + self._px(12), th + self._px(5)
+                f_ops.append(("rect", (pad + inner_pad, sy, pad + inner_pad + t_pw, sy + t_ph), r_tag, _MENU_RGBA["accent_soft"], _MENU_RGBA["accent_border"], 22))
+                f_ops.append(("text", pad + inner_pad + (t_pw - tw) // 2, sy + (t_ph - th) // 2, tag, self.f_small, _MENU_RGB["accent_bright"], 700, 160))
+
+                ttl_x = pad + inner_pad + t_pw + self._px(9)
+                ttl_w = inner_w - t_pw - self._px(9)
+                _, ttl_h = measure(title, self.f_title, 700, ttl_w)
+                f_ops.append(("text", ttl_x, sy + max(0, (t_ph - ttl_h) // 2), title, self.f_title, _MENU_RGB["fg_main"], 700, ttl_w))
+                sy += max(t_ph, ttl_h) + self._px(7)
+
+                bullet_x = pad + inner_pad + self._px(2)
+                txt_x = pad + inner_pad + self._px(15)
+                txt_w = inner_w - self._px(15)
+                for item in bullets:
+                    _, bh = measure(item, self.f_small, 400, txt_w)
+                    f_ops.append(("text", bullet_x, sy, "•", self.f_small, _MENU_RGB["accent_bright"], 700, 18))
+                    f_ops.append(("text", txt_x, sy, item, self.f_small, _MENU_RGB["fg_sec"], 400, txt_w))
+                    sy += bh + self._px(4)
+
+                sy += inner_pad - self._px(3)
+                ops.append(("rect", (pad, cy, pad + cw, sy), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+                ops.extend(f_ops)
+                y = sy + self._px(8)
+
+        elif tab_id == "commands":
+            add_section_hdr("Try Saying")
+            for cat, line in _VOICE_EXAMPLES:
+                cy = y
+                sy = cy + inner_pad
+                c_ops = []
+                _, ch = measure(cat, self.f_small, 700, inner_w)
+                c_ops.append(("text", pad + inner_pad, sy, cat, self.f_small, _MENU_RGB["accent_bright"], 700, inner_w))
+                sy += ch + self._px(4)
+                px_in, py_in = self._px(9), self._px(5)
+                _, lh = measure(line, self.f_small, 400, inner_w - px_in * 2)
+                box_h = lh + py_in * 2
+                c_ops.append(("rect", (pad + inner_pad, sy, pad + cw - inner_pad, sy + box_h), r_pill, _MENU_RGBA["bg_code"], _MENU_RGBA["border"], 10))
+                c_ops.append(("text", pad + inner_pad + px_in, sy + py_in, line, self.f_small, _MENU_RGB["fg_main"], 400, inner_w - px_in * 2))
+                sy += box_h + inner_pad
+                ops.append(("rect", (pad, cy, pad + cw, sy), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+                ops.extend(c_ops)
+                y = sy + self._px(7)
+
+            y += self._px(4)
+            add_section_hdr("Shortcuts Jarvis Uses First")
+            cy = y
+            sy = cy + inner_pad
+            sc_ops = []
+            for idx, (app_lbl, keys_txt) in enumerate(_SHORTCUT_GROUPS):
+                if idx > 0:
+                    sy += self._px(7)
+                _, ah = measure(app_lbl, self.f_small, 700, inner_w)
+                sc_ops.append(("text", pad + inner_pad, sy, app_lbl, self.f_small, _MENU_RGB["fg_main"], 700, inner_w))
+                sy += ah + self._px(1)
+                _, kh = measure(keys_txt, self.f_small, 400, inner_w)
+                sc_ops.append(("text", pad + inner_pad, sy, keys_txt, self.f_small, _MENU_RGB["fg_sec"], 400, inner_w))
+                sy += kh
+            sy += inner_pad
+            ops.append(("rect", (pad, cy, pad + cw, sy), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+            ops.extend(sc_ops)
+            y = sy + self._px(12)
+
+        else:  # about
+            keys = jarvis_config.load_gemini_keys()
+            dj = sys.modules.get("desktop_jarvis")
+            model_name = getattr(self.overlay.args, "model", None) or (getattr(dj, "MODEL", None) if dj else None) or "gemini-4-live"
+            voice_name = (getattr(dj, "VOICE", None) if dj else None) or os.getenv("GEMINI_LIVE_VOICE", "Aoede")
+            fps_val = getattr(self.overlay.args, "fps", 0.5)
+
+            cy = y
+            sy = cy + inner_pad
+            _, t1h = measure(jarvis_config.APP_NAME, self.f_h1, 700, inner_w)
+            _, t2h = measure("Desktop Gemini Live Voice & Vision Assistant", self.f_body, 400, inner_w)
+            h_end = sy + t1h + self._px(3) + t2h + inner_pad
+            ops.append(("rect", (pad, cy, pad + cw, h_end), r_card, _MENU_RGBA["accent_soft"], _MENU_RGBA["accent_border"], 34))
+            ops.append(("text", pad + inner_pad, sy, jarvis_config.APP_NAME, self.f_h1, _MENU_RGB["fg_main"], 700, inner_w))
+            ops.append(("text", pad + inner_pad, sy + t1h + self._px(3), "Desktop Gemini Live Voice & Vision Assistant", self.f_body, _MENU_RGB["fg_sec"], 400, inner_w))
+            y = h_end + self._px(9)
+
+            rows = [
+                ("Model & Voice", f"{model_name}  •  Voice: {voice_name}  •  {fps_val} FPS"),
+                ("API Keys", f"{len(keys)} key{'s' if len(keys) != 1 else ''} active ({'Primary + Backup failover' if len(keys) > 1 else 'Primary only'})"),
+                ("Config File", str(jarvis_config.get_save_env_path())),
+                ("Safety", 'Say "Stop" to abort queue, "Quit Jarvis" to exit, or cursor to top-left (0, 0).'),
+            ]
+            cy = y
+            sy = cy + inner_pad
+            ab_ops = []
+            for idx, (lbl, val) in enumerate(rows):
+                if idx > 0:
+                    sy += self._px(7)
+                _, lh = measure(lbl, self.f_small, 700, inner_w)
+                ab_ops.append(("text", pad + inner_pad, sy, lbl, self.f_small, _MENU_RGB["fg_main"], 700, inner_w))
+                sy += lh + self._px(1)
+                _, vh = measure(val, self.f_small, 400, inner_w)
+                ab_ops.append(("text", pad + inner_pad, sy, val, self.f_small, _MENU_RGB["fg_sec"], 400, inner_w))
+                sy += vh
+            sy += inner_pad
+            ops.append(("rect", (pad, cy, pad + cw, sy), r_card, _MENU_RGBA["bg_card"], _MENU_RGBA["border"], 22))
+            ops.extend(ab_ops)
+            y = sy + self._px(11)
+
+            add_cta_button(pad, y, "Update API Keys...", True, "cta_keys", self.overlay._open_key_setup)
+            y += self._px(34)
+
+        total_h = max(self.view_h, y + self._px(10))
+        surface = Image.new("RGBA", (w, total_h), _MENU_RGBA["bg_content"])
+        for op in ops:
+            if op[0] == "rect":
+                _, box, rad, fill_rgba, bdr_rgba, sheen = op
+                _draw_rounded_card(surface, box, rad, fill_rgba, bdr_rgba, top_sheen_a=sheen)
+            else:
+                _, tx, ty, txt, fpx, rgb, wt, mw = op
+                _draw_ui_text(surface, (tx, ty), txt, fpx, rgb, weight=wt, max_width=mw)
+
+        final_surface = surface.convert("RGB")
+        if tab_id != "about":
+            self._tab_cache[tab_id] = (final_surface, hits)
+        return final_surface, hits
+
+    def render_tab(self, tab_id: str) -> None:
+        if self._closing or not self.is_alive():
+            return
+        if not any(t[0] == tab_id for t in self.TABS):
+            tab_id = "how_to"
+        self.active_tab = tab_id
+        self._hover_view = None
+        if self._scroll_after_id is not None:
+            try:
+                self.win.after_cancel(self._scroll_after_id)
+            except Exception:
+                pass
+            self._scroll_after_id = None
+        self._scroll_vel = 0.0
+        self._render_tabs()
+        surface, hits = self._build_tab_surface(tab_id)
+        self._view_hits = hits
+        self._total_scroll_h = float(surface.height)
+        self._max_scroll = float(max(0, surface.height - self.view_h))
+        self._scroll_y = 0.0
+        self._scroll_target = 0.0
+        self._view_pil = surface
+        self._view_photo = ImageTk.PhotoImage(surface)
+        self._view_canvas.configure(scrollregion=(0, 0, self.view_w, surface.height))
+        self._view_canvas.itemconfigure(self._tab_img_id, image=self._view_photo)
+        self._view_canvas.yview_moveto(0.0)
+        self._view_canvas.itemconfigure(self._view_hov_id, image="")
+        self._prepare_scrollbar_thumbs()
+        self._update_scrollbar(force=True)
+
+    # --- Critically Damped Spring Smooth Scrolling (yview + zero-alloc thumb coords) ---
+    def scroll_by(self, delta_px: float) -> None:
+        self.scroll_to(self._scroll_target + delta_px, immediate=False)
+
+    def scroll_to(self, target_px: float, immediate: bool = False) -> None:
+        if self._closing or not self.is_alive():
+            return
+        clamped = max(0.0, min(self._max_scroll, float(target_px)))
+        self._scroll_target = clamped
+        if immediate:
+            if self._scroll_after_id is not None:
+                try:
+                    self.win.after_cancel(self._scroll_after_id)
+                except Exception:
+                    pass
+                self._scroll_after_id = None
+            self._scroll_vel = 0.0
+            self._scroll_y = clamped
+            self._apply_scroll_position()
+            return
+        if self._scroll_after_id is None:
+            self._last_scroll_ts = time.monotonic()
+            self._scroll_after_id = self.win.after(6, self._scroll_tick)
+
+    def _apply_scroll_position(self) -> None:
+        if self._total_scroll_h > 0:
+            self._view_canvas.yview_moveto(self._scroll_y / self._total_scroll_h)
+        self._update_scrollbar()
+
+    def _scroll_tick(self) -> None:
+        self._scroll_after_id = None
+        if self._closing or not self.is_alive():
+            return
+        now = time.monotonic()
+        dt = min(0.032, max(0.004, now - self._last_scroll_ts))
+        self._last_scroll_ts = now
+        diff = self._scroll_target - self._scroll_y
+        if abs(diff) < 0.25 and abs(self._scroll_vel) < 3.0:
+            self._scroll_y = self._scroll_target
+            self._scroll_vel = 0.0
+            self._apply_scroll_position()
+            return
+        omega = 15.0
+        sdt = dt * 0.5
+        for _ in range(2):
+            acc = omega * omega * (self._scroll_target - self._scroll_y) - 2.0 * omega * self._scroll_vel
+            self._scroll_vel += acc * sdt
+            self._scroll_y += self._scroll_vel * sdt
+        self._scroll_y = max(0.0, min(self._max_scroll, self._scroll_y))
+        self._apply_scroll_position()
+        self._scroll_after_id = self.win.after(6, self._scroll_tick)
+
+    def _on_mousewheel(self, event) -> None:
+        if self._closing or not self.is_alive() or self._max_scroll <= 0.0:
+            return
+        try:
+            widget = event.widget
+            if widget is None or widget.winfo_toplevel() is not self.win:
+                return
+            step = -(float(event.delta) / 120.0) * self._px(58)
+            self.scroll_by(step)
+        except Exception:
+            pass
+
+    # --- Zero-Allocation 4x-AA Rounded Pill Scrollbar ---
+    def _scrollbar_metrics(self) -> tuple[int, int] | None:
+        if self._max_scroll <= 0.5:
+            return None
+        pad_v = self._px(6)
+        track_h = max(20, self.view_h - pad_v * 2)
+        frac_vis = min(1.0, self.view_h / max(1.0, self._total_scroll_h))
+        thumb_h = max(self._px(26), round(track_h * frac_vis))
+        pos_frac = self._scroll_y / max(1.0, self._max_scroll)
+        ty = pad_v + round((track_h - thumb_h) * pos_frac)
+        return ty, thumb_h
+
+    def _prepare_scrollbar_thumbs(self) -> None:
+        metrics = self._scrollbar_metrics()
+        if metrics is None:
+            self._sb_thumb_idle = None
+            self._sb_thumb_hover = None
+            self._sb_canvas.itemconfigure(self._sb_img_id, image="")
+            return
+        _, th = metrics
+        w = self.sb_w
+        pad_x = max(2, self._px(2))
+        tw = max(4, w - pad_x * 2)
+        r = max(2, tw // 2)
+        for attr, col in (("_sb_thumb_idle", (66, 74, 92, 255)), ("_sb_thumb_hover", (96, 138, 224, 255))):
+            im = Image.new("RGBA", (w, th), _MENU_RGBA["bg_content"])
+            _draw_rounded_card(im, (pad_x, 0, w - pad_x, th), r, col)
+            if attr == "_sb_thumb_idle":
+                self._sb_thumb_pil = im
+            setattr(self, attr, ImageTk.PhotoImage(im))
+
+    def _update_scrollbar(self, force: bool = False) -> None:
+        if self._closing or not self.is_alive():
+            return
+        metrics = self._scrollbar_metrics()
+        if metrics is None:
+            if force or self._last_sb_key is not None:
+                self._sb_canvas.itemconfigure(self._sb_img_id, image="")
+                self._last_sb_key = None
+            return
+        ty, _ = metrics
+        active = self._hover_sb or (self._sb_drag_origin is not None)
+        img_obj = self._sb_thumb_hover if active else self._sb_thumb_idle
+        if img_obj is not None:
+            if force or (self._last_sb_key != ("img", active)):
+                self._sb_canvas.itemconfigure(self._sb_img_id, image=img_obj)
+                self._last_sb_key = ("img", active)
+            self._sb_canvas.coords(self._sb_img_id, 0, ty)
+
+    def _set_sb_hover(self, on: bool) -> None:
+        if on != self._hover_sb:
+            self._hover_sb = on
+            self._update_scrollbar()
+
+    def _on_sb_press(self, event) -> None:
+        metrics = self._scrollbar_metrics()
+        if metrics is None:
+            return
+        ty, th = metrics
+        if ty <= event.y <= ty + th:
+            self._sb_drag_origin = (event.y, self._scroll_y)
+        else:
+            self._sb_drag_origin = (ty + th * 0.5, self._scroll_y)
+            self._on_sb_drag(event)
+        self._update_scrollbar()
+
+    def _on_sb_drag(self, event) -> None:
+        if self._sb_drag_origin is None or self._max_scroll <= 0.0:
+            return
+        metrics = self._scrollbar_metrics()
+        if metrics is None:
+            return
+        _, th = metrics
+        pad_v = self._px(6)
+        usable = max(1.0, (self.view_h - pad_v * 2) - th)
+        sy0, start_scroll = self._sb_drag_origin
+        dy = event.y - sy0
+        target = start_scroll + (dy / usable) * self._max_scroll
+        self.scroll_to(target, immediate=True)
+
+    def _on_sb_release(self, _event) -> None:
+        self._sb_drag_origin = None
+        self._update_scrollbar()
+
+    # --- Viewport Interactive CTA Buttons ---
+    def _set_view_hover(self, bid, box=None) -> None:
+        if bid == self._hover_view:
+            return
+        self._hover_view = bid
+        self._view_canvas.configure(cursor="hand2" if bid else "arrow")
+        if bid is None or box is None:
+            self._view_canvas.itemconfigure(self._view_hov_id, image="")
+            return
+        x1, y1, x2, y2 = box
+        bw, bh = x2 - x1, y2 - y1
+        ov = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        is_primary = bid in ("cta_features", "cta_keys")
+        fill = _MENU_RGBA["accent_hover"] if is_primary else _MENU_RGBA["bg_pill_hover"]
+        bdr = _MENU_RGBA["accent_border"] if is_primary else _MENU_RGBA["border_strong"]
+        _draw_rounded_card(ov, (0, 0, bw, bh), self._px(7), (*fill[:3], 115), bdr)
+        self._view_hov_photo = ImageTk.PhotoImage(ov)
+        self._view_canvas.itemconfigure(self._view_hov_id, image=self._view_hov_photo)
+        self._view_canvas.coords(self._view_hov_id, x1, y1)
+
+    def _on_view_motion(self, event) -> None:
+        doc_y = self._view_canvas.canvasy(event.y)
+        hit = self._hit_in_list(self._view_hits, event.x, doc_y)
+        if hit:
+            self._set_view_hover(hit[4], hit[:4])
+        else:
+            self._set_view_hover(None)
+
+    def _on_view_click(self, event) -> None:
+        doc_y = self._view_canvas.canvasy(event.y)
+        hit = self._hit_in_list(self._view_hits, event.x, doc_y)
+        if hit:
+            hit[5]()
+    def sync_live_state(self, force: bool = False) -> None:
+        if self._closing or not self.is_alive():
+            return
+        self._render_header(force=force)
+        self._render_sidebar(force=force)
+
 class Overlay:
     def __init__(self, args, session_factory, run_session):
         self.args = args
@@ -1014,10 +2543,19 @@ class Overlay:
         self.session = None
         self.worker = None
         self.closing = False
+        self._restart_session = False
         self.live = args.live_screen
         self.muted = not getattr(args, "replies", False)
         self.mic_muted = False
         self.expanded = False
+        self.menu_open = False
+        self._menu_panel = None
+        self._genie_mode = None
+        self._genie_u = 0.0
+        self._genie_t0 = 0.0
+        self._genie_dur = 0.30
+        self._genie_after_id = None
+        self._genie_data = None
         self.anim = 0.0
         self._anim_v = 0.0
         self._bounce_y = 0.0
@@ -1046,6 +2584,7 @@ class Overlay:
         self._cap_seq = 0
         self._cap_text = ""
         self._cap_done = True
+        self._cap_persist = False
         self._cap_alpha = 0.0
         self._cap_reveal_px = 0.0
         self._cap_total_px = 0.0
@@ -1087,8 +2626,207 @@ class Overlay:
         root.bind("<Button-1>", self._on_press)
         root.bind("<B1-Motion>", self._on_drag)
         root.bind("<ButtonRelease-1>", self._on_release)
-        root.bind("<Button-3>", lambda _: self.quit())
         root.protocol("WM_DELETE_WINDOW", self.quit)
+
+    def _stop_genie(self, hide_window: bool = True):
+        if self._genie_after_id is not None:
+            try:
+                self.root.after_cancel(self._genie_after_id)
+            except Exception:
+                pass
+            self._genie_after_id = None
+        self._genie_mode = None
+        self._genie_data = None
+
+    def _menu_anchor_point(self) -> tuple[float, float]:
+        cfg = _layout_coords(self.layout)
+        return float(self.left + PAD_X + cfg["menu_x"]), float(self.top + MENU_Y + 4)
+
+    def _eval_menu_anim(self, mode: str, u: float, px: int, py: int, slide_dy: float) -> tuple[int, int, int]:
+        u = max(0.0, min(1.0, float(u)))
+        if mode == "open":
+            pos_f = 1.0 - (1.0 - u) ** 3.2
+            alpha_f = 1.0 - (1.0 - u) ** 2.2
+        else:
+            t = 1.0 - u
+            pos_f = 1.0 - (t ** 2.2)
+            alpha_f = max(0.0, 1.0 - t) ** 1.8
+        cur_y = round(py + slide_dy * (1.0 - pos_f))
+        cur_a = max(0, min(255, round(alpha_f * 255.0)))
+        return px, cur_y, cur_a
+
+    def _start_genie(self, mode: str, panel: "_MascotMenuPanel", start_u: float | None = None):
+        _ox, oy = self._menu_anchor_point()
+        px, py, _pw, ph = panel.current_box()
+        anchored_above = (py + ph * 0.5) >= oy
+        slide_dy = float(-panel._px(16) if anchored_above else panel._px(16))
+        self._genie_data = (px, py, slide_dy)
+        dur = 0.22 if mode == "open" else 0.17
+        u0 = (0.0 if mode == "open" else 1.0) if start_u is None else max(0.0, min(1.0, float(start_u)))
+        self._genie_mode = mode
+        self._genie_u = u0
+        self._genie_dur = dur
+        now = time.monotonic()
+        prog = u0 if mode == "open" else (1.0 - u0)
+        self._genie_t0 = now - prog * dur
+        cx, cy, ca = self._eval_menu_anim(mode, u0, px, py, slide_dy)
+        panel.set_transform(cx, cy, ca)
+        _place_hwnd_behind(panel.hwnd, self.hwnd)
+        if self._genie_after_id is None:
+            self._genie_after_id = self.root.after(6, self._genie_tick)
+
+    def _genie_tick(self):
+        self._genie_after_id = None
+        if self._genie_mode is None or self._genie_data is None:
+            return
+        panel = self._menu_panel
+        if panel is None or not panel.is_alive():
+            self._stop_genie()
+            return
+        now = time.monotonic()
+        prog = max(0.0, min(1.0, (now - self._genie_t0) / max(0.04, self._genie_dur)))
+        u = prog if self._genie_mode == "open" else (1.0 - prog)
+        self._genie_u = u
+        px, py, slide_dy = self._genie_data
+
+        if prog >= 1.0:
+            mode = self._genie_mode
+            self._stop_genie()
+            if mode == "open" and not self.closing:
+                # Same HWND stays live on screen; lock final coords & opacity=255 cleanly (zero swap/blink)
+                panel.set_transform(px, py, 255)
+                try:
+                    panel.win.attributes("-alpha", 1.0)
+                    panel.win.focus_force()
+                except Exception:
+                    pass
+                self.menu_open = True
+                self.last_frame = None
+            else:
+                self._menu_panel = None
+                self.menu_open = False
+                panel.destroy()
+                self.last_frame = None
+                if not self.closing:
+                    self.draw(self.session.state if self.session else "")
+            return
+
+        cx, cy, ca = self._eval_menu_anim(self._genie_mode, u, px, py, slide_dy)
+        panel.set_transform(cx, cy, ca)
+        self._genie_after_id = self.root.after(6, self._genie_tick)
+
+    def open_menu(self, initial_tab: str = "how_to", animate: bool = True):
+        if self.closing:
+            return
+        if self._genie_mode == "open" and self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel.render_tab(initial_tab)
+            self._menu_panel.sync_live_state(force=True)
+            return
+        if self._menu_panel is not None and self._menu_panel.is_alive() and self._genie_mode != "close":
+            self._menu_panel.render_tab(initial_tab)
+            self._menu_panel.sync_live_state(force=True)
+            self._menu_panel.set_transform(*self._menu_panel._compute_position(), 255)
+            try:
+                self._menu_panel.win.focus_force()
+            except Exception:
+                pass
+            self.menu_open = True
+            return
+        # Clean up any interrupted close animation immediately before reopening
+        self._stop_genie(hide_window=False)
+        old_panel = self._menu_panel
+        self._menu_panel = None
+        if old_panel is not None:
+            old_panel.destroy()
+
+        self.menu_open = True
+        self.expanded = True
+        self.last_frame = None
+        panel = self._menu_panel = _MascotMenuPanel(self, initial_tab=initial_tab, start_hidden=animate)
+        if animate:
+            self.draw(self.session.state if self.session else "")
+            self._start_genie("open", panel)
+
+    def close_menu(self, animate: bool = True):
+        panel = self._menu_panel
+        if not animate or self.closing or self._drag_moved or panel is None or not panel.is_alive():
+            self._stop_genie(hide_window=True)
+            self._menu_panel = None
+            if panel is not None:
+                panel.destroy()
+            if self.menu_open:
+                self.menu_open = False
+                self.last_frame = None
+            return
+        if self._genie_mode == "close":
+            return
+        cur_u = self._genie_u if self._genie_mode == "open" else 1.0
+        self._stop_genie(hide_window=False)
+        self._start_genie("close", panel, start_u=cur_u)
+
+    def toggle_menu(self):
+        if self._genie_mode == "open":
+            self.close_menu(animate=True)
+        elif self._genie_mode == "close" and self._menu_panel is not None and self._menu_panel.is_alive():
+            cur_u = self._genie_u
+            panel = self._menu_panel
+            self._stop_genie(hide_window=False)
+            self._start_genie("open", panel, start_u=cur_u)
+        elif self._menu_panel is not None and self._menu_panel.is_alive():
+            self.close_menu(animate=True)
+        else:
+            self.open_menu("how_to", animate=True)
+
+    def toggle_mic(self):
+        self.mic_muted = not self.mic_muted
+        if self.session and hasattr(self.session, "set_mic_muted"):
+            self.session.set_mic_muted(self.mic_muted)
+        self.last_frame = None
+        self.draw(self.session.state if self.session else "")
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel.sync_live_state(force=True)
+
+    def toggle_speaker(self):
+        self.muted = not self.muted
+        if self.session:
+            self.session.set_muted(self.muted)
+        self.last_frame = None
+        self.draw(self.session.state if self.session else "")
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel.sync_live_state(force=True)
+
+    def toggle_live(self):
+        self.live = not self.live
+        if self.session:
+            if self.live:
+                self.session.share.set()
+            else:
+                self.session.share.clear()
+        self.last_frame = None
+        self.draw(self.session.state if self.session else "")
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel.sync_live_state(force=True)
+
+    def reconnect_session(self):
+        if self.closing:
+            return
+        if self.worker and self.worker.is_alive() and self.session:
+            self._restart_session = True
+            self.session.stop.set()
+        else:
+            self.start()
+
+    def _open_about(self):
+        if self.closing:
+            return
+        self.open_menu("about")
+
+    def _open_key_setup(self):
+        if self.closing:
+            return
+        self.close_menu(animate=False)
+        if jarvis_config.show_api_key_setup_dialog(parent=self.root, force=True):
+            self.reconnect_session()
 
     def _screen_size(self) -> tuple[int, int]:
         return max(EXPANDED_WIDTH, int(self.root.winfo_screenwidth())), max(HEIGHT, int(self.root.winfo_screenheight()))
@@ -1186,6 +2924,7 @@ class Overlay:
 
     def quit(self):
         self.closing = True
+        self.close_menu(animate=False)
         if self.session:
             self.session.stop.set()
 
@@ -1200,7 +2939,9 @@ class Overlay:
             return "mic"
         if (px - cfg["speaker_x"])**2 + (ly - SPEAKER_Y)**2 <= 22**2:
             return "speaker"
-        if (px - cfg["close_x"])**2 + (ly - CLOSE_Y)**2 <= 22**2:
+        if (px - cfg["menu_x"])**2 + (ly - MENU_Y)**2 <= 21**2:
+            return "menu"
+        if (px - cfg["close_x"])**2 + (ly - CLOSE_Y)**2 <= 21**2:
             return "close"
         lx1, ly1, lx2, ly2 = cfg["live_rect"]
         if (lx1 - 2) <= px <= (lx2 + 2) and (ly1 - 3) <= ly <= (ly2 + 3):
@@ -1209,16 +2950,13 @@ class Overlay:
 
     def _activate_zone(self, zone):
         if zone == "mic":
-            self.mic_muted = not self.mic_muted
-            if self.session and hasattr(self.session, "set_mic_muted"):
-                self.session.set_mic_muted(self.mic_muted)
-            self.draw(self.session.state if self.session else "")
+            self.toggle_mic()
             return
         if zone == "speaker":
-            self.muted = not self.muted
-            if self.session:
-                self.session.set_muted(self.muted)
-            self.draw(self.session.state if self.session else "")
+            self.toggle_speaker()
+            return
+        if zone == "menu":
+            self.toggle_menu()
             return
         if zone == "cloud":
             if self.session:
@@ -1228,12 +2966,7 @@ class Overlay:
         elif zone == "close":
             self.quit()
         elif zone == "live":
-            self.live = not self.live
-            if self.session:
-                if self.live:
-                    self.session.share.set()
-                else:
-                    self.session.share.clear()
+            self.toggle_live()
 
     def click(self, event):
         if self.closing:
@@ -1297,6 +3030,8 @@ class Overlay:
             self.hover_btn = None
             self.expanded = False
             self._in_bar_prev = False
+            if self.menu_open:
+                self.close_menu(animate=False)
             try:
                 self.root.configure(cursor="fleur")
             except Exception:
@@ -1332,7 +3067,8 @@ class Overlay:
             self.vis_width += 1
         frame = render_frame(
             EXPANDED_WIDTH, state, self.live, self.muted, self.mic_muted,
-            self.hover_btn, progress=ease, bounce_y=self._bounce_y, blink=blink, implode=implode, layout=self.layout,
+            self.hover_btn, progress=ease, bounce_y=self._bounce_y, blink=blink, implode=implode,
+            layout=self.layout, menu_open=self.menu_open,
         )
         self._last_frame_img = frame
         layered_window.present(self.hwnd, frame, self.left, self.top)
@@ -1347,12 +3083,35 @@ class Overlay:
         if self.worker and not self.worker.is_alive():
             error = self.session.error
             self.worker = self.session = None
-            if error and not self.closing:
-                messagebox.showerror("Jarvis", error, parent=self.root)
+            if self._restart_session and not self.closing:
+                self._restart_session = False
+                self.start()
+            elif error and not self.closing:
+                if jarvis_config.is_api_key_error(error):
+                    retry = messagebox.askyesno(
+                        "Jarvis-Beta — API Key Issue",
+                        f"{error}\n\nWould you like to update your Gemini API keys now?",
+                        parent=self.root,
+                    )
+                    if retry and jarvis_config.show_api_key_setup_dialog(
+                        parent=self.root, force=True, initial_error=error
+                    ):
+                        self.start()
+                    else:
+                        self.quit()
+                else:
+                    messagebox.showerror("Jarvis", error, parent=self.root)
         imploding = self._implode_start is not None
         implode_u = min(1.0, (now - self._implode_start) / self._implode_dur) if imploding else 0.0
         implode_done = (not imploding) or (implode_u >= 1.0)
+        if self._menu_panel is not None and not self._menu_panel.is_alive():
+            self._stop_genie(hide_window=True)
+            self._menu_panel = None
+            if self.menu_open:
+                self.menu_open = False
+                self.last_frame = None
         if self.closing and not self.worker and implode_done:
+            self.close_menu(animate=False)
             layered_window.present(self.hwnd, self._blank_1x1, self.left, self.top)
             if layered_window.is_valid(self.caption_hwnd):
                 cap_bx, cap_by = self._caption_pos(1, 1, alpha=1.0)
@@ -1371,6 +3130,9 @@ class Overlay:
             target_expanded = True
         else:
             target_expanded = (not self._drag_moved) and (now < self._leave_until)
+
+        if self.menu_open and not self._drag_moved and not imploding and not self.closing:
+            target_expanded = True
 
         hover_enter = in_hit and not self._in_bar_prev and not self.expanded
         self._in_bar_prev = in_hit
@@ -1434,28 +3196,39 @@ class Overlay:
         else:
             blink_q = max(0, min(10, round(blink_val * 10)))
             raw_hover = None if self._drag_moved else (self._hit_zone(x - self.left, y - self.top) if self.anim >= 0.85 else None)
-            self.hover_btn = raw_hover if raw_hover in ("mic", "speaker", "live", "close") else None
+            self.hover_btn = raw_hover if raw_hover in ("mic", "speaker", "live", "menu", "close") else None
             state = ""
             if self.session:
                 state = "Stopping" if self.session.stop.is_set() else self.session.state
 
-            frame_key = (state, self.live, self.layout, round(self.anim, 3), round(self._bounce_y, 2), blink_q, self.muted, self.mic_muted, self.hover_btn)
+            frame_key = (state, self.live, self.layout, round(self.anim, 3), round(self._bounce_y, 2), blink_q, self.muted, self.mic_muted, self.hover_btn, self.menu_open)
             if frame_key != self.last_frame:
                 self.draw(state, blink=blink_val)
                 self.last_frame = frame_key
+            if self._menu_panel is not None and self._menu_panel.is_alive():
+                self._menu_panel.sync_live_state()
 
         # Smooth letter-by-letter caption transition below the mascot
         if self.session and hasattr(self.session, "get_caption"):
-            seq, cap_txt, cap_done = self.session.get_caption()
+            cap_state = self.session.get_caption()
+            if len(cap_state) >= 4:
+                seq, cap_txt, cap_done, cap_persist = cap_state[:4]
+            else:
+                seq, cap_txt, cap_done = cap_state[:3]
+                cap_persist = False
             if seq != self._cap_seq:
                 self._cap_seq = seq
                 if cap_txt:
                     prev_norm = " ".join(self._cap_text.split()).lower()
                     curr_norm = " ".join(cap_txt.split()).lower()
+                    self._cap_persist = bool(cap_persist)
                     if prev_norm and prev_norm == curr_norm:
                         self._cap_done = cap_done
-                        hold = max(5.0, min(10.0, 2.8 + 0.055 * len(cap_txt))) if cap_done else 12.0
-                        self._cap_hide_at = max(self._cap_hide_at, now + hold)
+                        if self._cap_persist:
+                            self._cap_hide_at = float("inf")
+                        else:
+                            hold = max(5.0, min(10.0, 2.8 + 0.055 * len(cap_txt))) if cap_done else 12.0
+                            self._cap_hide_at = max(self._cap_hide_at, now + hold)
                     else:
                         new_turn = (not self._cap_text) or (self._cap_done and not cap_done) or (
                             not cap_txt.startswith(self._cap_text[:max(1, min(len(self._cap_text), 12))])
@@ -1465,19 +3238,23 @@ class Overlay:
                         self._cap_text = cap_txt
                         self._cap_done = cap_done
                         self._cap_total_px = _caption_parts(cap_txt)[4]
-                        hold = max(5.0, min(10.0, 2.8 + 0.055 * len(cap_txt))) if cap_done else 12.0
-                        self._cap_hide_at = now + hold
+                        if self._cap_persist:
+                            self._cap_hide_at = float("inf")
+                        else:
+                            hold = max(5.0, min(10.0, 2.8 + 0.055 * len(cap_txt))) if cap_done else 12.0
+                            self._cap_hide_at = now + hold
                 else:
+                    self._cap_persist = False
                     self._cap_done = True
                     self._cap_hide_at = 0.0
 
         if self._cap_text and self._cap_reveal_px < self._cap_total_px:
             reveal_speed = max(540.0, self._cap_total_px / 1.35)
             self._cap_reveal_px = min(self._cap_total_px, self._cap_reveal_px + reveal_speed * dt)
-            if self._cap_done:
+            if self._cap_done and not self._cap_persist:
                 self._cap_hide_at = max(self._cap_hide_at, now + 4.5)
 
-        cap_target = 1.0 if (self._cap_text and now < self._cap_hide_at and not self.closing) else 0.0
+        cap_target = 1.0 if (self._cap_text and (self._cap_persist or now < self._cap_hide_at) and not self.closing and not self.menu_open) else 0.0
         if self._cap_alpha != cap_target:
             rate = 20.0 if cap_target > self._cap_alpha else 10.0
             self._cap_alpha += (cap_target - self._cap_alpha) * (1.0 - math.exp(-rate * dt))
@@ -1577,6 +3354,7 @@ class Session:
         self._cap_lock = threading.Lock()
         self.caption = ""
         self.caption_done = True
+        self.caption_persist = False
         self.caption_seq = 0
 
     def set_muted(self, muted: bool):
@@ -1587,16 +3365,17 @@ class Session:
     def set_mic_muted(self, muted: bool):
         self.mic_muted = muted
 
-    def set_caption(self, text: str, done: bool = False):
+    def set_caption(self, text: str, done: bool = False, persist: bool = False):
         clean = " ".join(text.split())
         with self._cap_lock:
             self.caption = clean
             self.caption_done = done
+            self.caption_persist = bool(persist) if clean else False
             self.caption_seq += 1
 
     def get_caption(self):
         with self._cap_lock:
-            return self.caption_seq, self.caption, self.caption_done
+            return self.caption_seq, self.caption, self.caption_done, self.caption_persist
 
 
 async def run_session(session: Session, args):
@@ -1619,9 +3398,9 @@ async def run_session(session: Session, args):
             session.state = "Speaking"
             super().push(pcm)
 
-    def handle_reply(text: str, done: bool):
-        session.set_caption(text, done)
-        if not session.stop.is_set():
+    def handle_reply(text: str, done: bool, persist: bool = False):
+        session.set_caption(text, done, persist=persist)
+        if not session.stop.is_set() and session.state != "Working":
             if not done:
                 session.state = "Replying" if session.muted else "Speaking"
             elif session.muted:
