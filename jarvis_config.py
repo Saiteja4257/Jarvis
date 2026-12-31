@@ -119,12 +119,30 @@ def read_env_file(path: pathlib.Path) -> dict[str, str]:
     return result
 
 
+MODEL_ENV_DEFAULTS: dict[str, str] = {
+    "GEMINI_LIVE_MODEL": "gemini-4-live",
+    "DESKTOP_PLANNER_MODEL": "gemini-3.5-flash",
+    "GEMINI_FAST_MODEL": "gemini-3.5-flash-lite",
+    "GEMINI_DECISION_MODEL": "gemini-decision-2",
+    "GEMINI_EMBEDDING_MODEL": "gemini-embedding-001",
+}
+
+
 def apply_env_defaults() -> None:
-    """Populate os.environ defaults (such as GEMINI_LIVE_MODEL/VOICE) from .env files."""
+    """Populate os.environ defaults (such as Gemini models and GEMINI_LIVE_VOICE) from .env files."""
     for env_path in reversed(get_env_search_paths()):
         for k, v in read_env_file(env_path).items():
             if k not in os.environ and v and v != PLACEHOLDER_KEY:
                 os.environ[k] = v
+
+
+def get_model_config() -> dict[str, str]:
+    """Return all active Gemini model names resolved from .env / environment variables with defaults."""
+    apply_env_defaults()
+    return {
+        k: (os.getenv(k, default).strip() or default)
+        for k, default in MODEL_ENV_DEFAULTS.items()
+    }
 
 
 VOICE_OPTIONS: tuple[tuple[str, str], ...] = (

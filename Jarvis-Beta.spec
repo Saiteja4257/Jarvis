@@ -8,11 +8,19 @@ block_cipher = None
 datas = [
     ("Curled Ultramarine Ribbon Mascot.png", "."),
     ("jarvis_icon.ico", "."),
+    ("jarvis_prompts.py", "."),
+    ("jarvis_vision.py", "."),
+    ("jarvis_apps.py", "."),
+    ("jarvis_media.py", "."),
+    ("jarvis_monitors.py", "."),
+    ("jarvis_tools.py", "."),
 ]
 binaries = []
 hiddenimports = [
     "jarvis_config",
     "disk_assistant",
+    "file_transform",
+    "screen_recall",
     "system_controls",
     "layered_window",
     "overlay",
