@@ -1,2 +1,0 @@
-2026-12-25 12:45:21.095 <stdin>[23] <module> -> Find Control Timeout(10s): {Name: 'TestWin', ControlType: WindowControl}
-2026-12-27 13:13:28.241 <stdin>[20] <module> -> Find Control Timeout(10s): {Name: 'Search', ControlType: EditControl}

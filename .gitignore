@@ -1,4 +1,12 @@
 .env
+.env.*
 __pycache__/
+*.pyc
 .venv/
 .jarvis_deps/
+.VSCodeCounter/
+build/
+dist/
+@AutomationLog.txt
+*.log
+diag.txt
