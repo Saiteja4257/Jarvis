@@ -144,6 +144,7 @@ if TYPE_CHECKING:
         _collect_spatial_ui_nodes,
         _collect_taskbar_fast,
         _collect_ui_elements,
+        _detect_blocking_overlay_buttons,
         _detect_canvas_seat_map_ready,
         _extract_canvas_seat_rows,
         _find_any_ui_elements,
@@ -2565,7 +2566,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             and not is_inline_opt_pill
             and match["type"] in ("Button", "Hyperlink", "TabItem", "MenuItem", "OCR", "Text")
         )
-        is_seat_nav_click = target in ("select seats", "select seat", "proceed to seats", "book tickets") or bool(re.match(r"^\d{1,2}:\d{2}\s*(?:am|pm)?$", target))
+        is_seat_nav_click = target in ("select seats", "select seat", "proceed to seats", "book tickets") or bool(re.match(r"^\d{1,2}:\d{2}\s*(?:am|pm)\b", target))
         is_tx_click = _is_transactional_button_target(target)
         is_seat_canvas_nav = target in ("select seats", "select seat", "proceed to seats")
         if scope == "active" and (is_tx_click or is_seat_nav_click or is_nav_rich_click) and bool(_window_browser_key(win_title_before)):
@@ -2610,12 +2611,15 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             for _el_m in (res_payload.get("visible_elements") or []) + (res_payload.get("tags") or []):
                 _mn = str(_el_m.get("name") or "").strip()
                 _ml = _mn.lower()
-                if _mn and _mn not in _modal_cands and _is_transactional_button_target(_ml):
+                same_clicked = (_ml == target) or (_ml.startswith("pay") and target.startswith("pay"))
+                if _mn and not same_clicked and _mn not in _modal_cands and _is_transactional_button_target(_ml):
                     _modal_cands.append(_mn)
-            if _modal_cands and not _is_transactional_button_target(target):
+            if _modal_cands:
+                if any(w in m_c.lower() for m_c in _modal_cands for w in ("accept", "agree", "select seats", "select seat")):
+                    res_payload["modal_blocking"] = True
                 res_payload["next_step"] = (
-                    f"An intermediate action/dialog button ({', '.join(repr(x) for x in _modal_cands[:3])}) is now visible on screen. "
-                    "Click it to continue toward the requested checkout/payment screen unless an unexpected choice or fee requires asking first."
+                    f"An intermediate action/dialog button ({', '.join(repr(x) for x in _modal_cands[:3])}) is now visible on screen — "
+                    "Payment/QR screen is NOT open yet! Click that button to continue unless an unexpected choice or fee requires asking first."
                 )
         if (is_search_trigger or is_clear_search_btn) and scope == "active":
             opened_edits = _find_search_edit(scope=scope, split_sidebar=is_wa or is_split_chat)
@@ -3542,7 +3546,18 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             return res, fresh_img
         _invalidate_som_tags()
         raw_btn = str(args.get("button", "left")).lower()
-        if raw_btn == "left" and bool(_window_browser_key(cur_win)):
+        in_browser_tag = bool(_window_browser_key(cur_win))
+        e_low = str(entry.get("name") or "").strip().lower()
+        is_edit_tag = raw_btn == "left" and entry.get("type") in ("Edit", "ComboBox")
+        is_seat_nav_tag = (
+            e_low in ("select seats", "select seat", "proceed to seats", "book tickets")
+            or bool(re.match(r"^\d{1,2}:\d{2}\s*(?:am|pm)\b", e_low))
+            or _is_transactional_button_target(e_low)
+        )
+        tag_delay = 0.06 if is_edit_tag else (0.72 if is_seat_nav_tag else (0.38 if in_browser_tag else 0.14))
+        tag_wait_canvas = e_low in ("select seats", "select seat", "proceed to seats")
+        tag_som = (raw_btn == "left" and not is_edit_tag)
+        if raw_btn == "left" and in_browser_tag:
             _LAST_WEB_TRANSITION_TS = time.monotonic()
         tag_res, tag_img = _perform_xy_click(
             entry["cx"],
@@ -3550,9 +3565,13 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             button=raw_btn,
             double=bool(args.get("double")),
             extra={"clicked_tag": tid, "label": entry["name"], "type": entry["type"]},
+            delay=tag_delay,
+            som=tag_som,
+            include_snapshot=bool(tag_som and in_browser_tag),
+            wait_canvas=tag_wait_canvas,
+            post_change_settle=(0.24 if is_seat_nav_tag else 0.0),
         )
-        e_low = str(entry.get("name") or "").strip().lower()
-        if raw_btn == "left" and entry.get("type") in ("Edit", "ComboBox"):
+        if is_edit_tag:
             is_s_tag = any(h in e_low for h in _SEARCH_INPUT_HINTS) or _is_search_box_target_name(e_low)
             if is_s_tag:
                 _LAST_SEARCH_CLICK_TS = time.monotonic()

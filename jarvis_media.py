@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         _active_window_title,
         _annotate_canvas_seat_grid_b64,
         _browser_document_root,
+        _detect_blocking_overlay_buttons,
         _detect_canvas_seat_map_ready,
         _extract_canvas_seat_rows,
         _find_any_ui_elements,
@@ -1951,13 +1952,26 @@ def _ensure_input_control_focused(
 
 
 
-def _perform_xy_click(px: int, py: int, button: str = "left", double: bool = False, extra: dict | None = None) -> tuple[dict, str | None]:
+def _perform_xy_click(
+    px: int,
+    py: int,
+    button: str = "left",
+    double: bool = False,
+    extra: dict | None = None,
+    *,
+    delay: float = 0.11,
+    som: bool = False,
+    include_snapshot: bool = False,
+    wait_canvas: bool = False,
+    post_change_settle: float = 0.0,
+) -> tuple[dict, str | None]:
     """Click a validated screen pixel coordinate and return a verification screenshot."""
     global _LAST_SEARCH_CLICK_TS, _LAST_CLICKED_UI_TARGET, _LAST_SEARCH_TYPED, _LAST_SEARCH_TYPED_TS
     sw, sh = pyautogui.size()
     cx = max(4, min(sw - 5, int(px)))
     cy = max(4, min(sh - 5, int(py)))
     btn = button if button in ("left", "right", "middle") else "left"
+    before_title = _active_window_title()
     before_thumb = _screen_thumb()
     if not (extra or {}).get("clicked_tag"):
         _clear_wv2_focus()
@@ -1974,8 +1988,22 @@ def _perform_xy_click(px: int, py: int, button: str = "left", double: bool = Fal
     }
     if extra:
         payload.update(extra)
-    res_payload, res_img = _verify_after_action(payload, before_thumb=before_thumb)
-    if btn == "left" and not double and _detect_canvas_seat_map_ready():
+    res_payload, res_img = _verify_after_action(
+        payload,
+        delay=delay,
+        before_thumb=before_thumb,
+        som=som,
+        before_title=before_title,
+        include_snapshot=include_snapshot,
+        wait_canvas=wait_canvas,
+        post_change_settle=post_change_settle,
+    )
+    if btn == "left" and not double and not res_payload.get("modal_blocking") and not (extra or {}).get("clicked_tag") and res_payload.get("screen_changed") is False:
+        _blk_xy = _detect_blocking_overlay_buttons()
+        if _blk_xy:
+            res_payload["modal_blocking"] = True
+            res_payload["blocking_buttons"] = [b["name"] for b in _blk_xy[:4]]
+    if btn == "left" and not double and not res_payload.get("modal_blocking") and _detect_canvas_seat_map_ready():
         pay_hits = [b for b in _find_ui_elements_by_name("pay", scope="active") if "pay" in str(b.get("name") or "").lower()]
         if pay_hits:
             res_payload["seat_selected"] = True
@@ -1996,13 +2024,20 @@ def _perform_xy_click(px: int, py: int, button: str = "left", double: bool = Fal
             fail_msg = (
                 "Clicked at an unavailable / sold / blank spot on the seat map — NO seat was selected, "
                 "NO Pay button appeared, and NO payment page is open. "
-                "Choose ONLY a green Available `avail` coordinate from `canvas_seat_rows` or the red `y=` row guides before retrying click_screen — "
+                "Choose ONLY a green Available `avail` (or `pair_x` for 2+ seats) coordinate from `canvas_seat_rows` or the red `y=` row guides before retrying click_screen — "
                 "NEVER guess sold seats and NEVER claim a seat is selected or Payment page is open!"
             )
             res_payload["error"] = fail_msg
             res_payload["warning"] = fail_msg
             if res_img:
                 res_img = _annotate_canvas_seat_grid_b64(res_img, row_ys_override=[r["y"] for r in c_rows_fail] if c_rows_fail else None)
+    elif btn == "left" and not double and res_payload.get("modal_blocking") and not (extra or {}).get("clicked_tag") and res_payload.get("screen_changed") is False:
+        blk_list = res_payload.get("blocking_buttons") or []
+        res_payload["ok"] = False
+        res_payload["error"] = (
+            f"Foreground modal ({', '.join(repr(x) for x in blk_list[:3])}) is blocking that screen spot. "
+            "Click the modal button (e.g. 'Accept' or 'Select Seats') via click_ui_element / click_tag instead."
+        )
     if (
         btn == "left"
         and not double

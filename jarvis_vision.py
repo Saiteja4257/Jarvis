@@ -2467,7 +2467,7 @@ def _extract_canvas_seat_rows() -> list[dict]:
                     while j < len(col_ink) and col_ink[j]:
                         j += 1
                     bw = j - st
-                    if 14 <= bw <= 48:
+                    if 10 <= bw <= 52:
                         bp = band[:, st:j]
                         gc = int(((bp[:, :, 1].astype(int) - np.maximum(bp[:, :, 0], bp[:, :, 2]).astype(int)) >= 25).sum())
                         sc = int(
@@ -2477,9 +2477,9 @@ def _extract_canvas_seat_rows() -> list[dict]:
                                 & (bp[:, :, 0] <= 240)
                             ).sum()
                         )
-                        if gc >= 8 or sc >= 40:
+                        if gc >= 6 or sc >= 30:
                             cx_n = int(round((x_left + (st + j) / 2) * 1000 / w))
-                            boxes.append((cx_n, gc >= 8))
+                            boxes.append((cx_n, gc >= 6))
                 j += 1
             if (has_left_lbl and len(boxes) >= 1) or len(boxes) >= 5:
                 per_row_raw.append((ry_n, boxes))
@@ -2499,19 +2499,39 @@ def _extract_canvas_seat_rows() -> list[dict]:
                 cluster = [cx_v]
         col_centers.append(int(round(sum(cluster) / len(cluster))))
 
+        strides = [
+            col_centers[idx + 1] - col_centers[idx]
+            for idx in range(len(col_centers) - 1)
+            if 8 <= (col_centers[idx + 1] - col_centers[idx]) <= 65
+        ]
+        typ_stride = sorted(strides)[len(strides) // 2] if strides else 30
+        max_adj_dx = max(42, int(round(typ_stride * 1.65)))
+
         out_rows: list[dict] = []
         for ry_n, boxes in per_row_raw:
             if not boxes:
                 continue
             avail_map: dict[str, int] = {}
+            avail_cols: list[tuple[int, int]] = []
             sold_list: list[int] = []
             for cx_n, is_av in boxes:
                 col_idx = min(range(len(col_centers)), key=lambda ci: abs(col_centers[ci] - cx_n)) + 1
                 if is_av:
                     avail_map[str(col_idx)] = cx_n
+                    avail_cols.append((col_idx, cx_n))
                 else:
                     sold_list.append(col_idx)
-            out_rows.append({"y": ry_n, "avail": avail_map, "sold": sold_list})
+            avail_cols.sort(key=lambda item: item[0])
+            pair_xs: list[int] = []
+            for idx_a in range(len(avail_cols) - 1):
+                c1, x1 = avail_cols[idx_a]
+                c2, x2 = avail_cols[idx_a + 1]
+                if c2 == c1 + 1 and 0 < (x2 - x1) <= max_adj_dx:
+                    pair_xs.append(x1)
+            row_entry: dict[str, Any] = {"y": ry_n, "avail": avail_map, "sold": sold_list}
+            if pair_xs:
+                row_entry["pair_x"] = pair_xs[:5]
+            out_rows.append(row_entry)
         return out_rows
     except Exception:
         return []
@@ -2585,8 +2605,62 @@ def _annotate_canvas_seat_grid_b64(b64_img: str, row_ys_override: list[int] | No
         return b64_img
 
 
+_MODAL_AFFIRM_WORDS = frozenset({
+    "accept", "agree", "i agree", "allow", "proceed", "continue", "confirm", "yes", "ok",
+})
+_MODAL_DISMISS_WORDS = frozenset({
+    "cancel", "decline", "reject", "disagree", "close", "no", "go back",
+})
+_MODAL_QTY_WORDS = frozenset({
+    "select seats", "select seat", "proceed to seats", "add item to cart", "add item",
+})
+
+
+def _detect_blocking_overlay_buttons(doc=None) -> list[dict]:
+    """Detect visible foreground consent/terms/quantity modal buttons covering a webpage."""
+    try:
+        sh_s = pyautogui.size()[1]
+        with auto.UIAutomationInitializerInThread():
+            tgt_doc = doc
+            if tgt_doc is None:
+                root = _uia_root("active")
+                tgt_doc = _browser_document_root(root) if (root and root.Exists(0, 0)) else None
+            if tgt_doc is None:
+                return []
+            btns = _uia_find_all_cached(tgt_doc, ("ButtonControl",), budget=0.05, max_scan=45) or []
+            aff_hits: list[dict] = []
+            dis_hits: list[dict] = []
+            qty_hits: list[dict] = []
+            seen: set[tuple[str, int, int]] = set()
+            for nm, _ct, cx, cy in btns:
+                if int(cy) < int(sh_s * 0.25):
+                    continue
+                clean = " ".join(str(nm or "").split())
+                low = clean.lower()
+                if not low:
+                    continue
+                k = (low, int(cx) // 6, int(cy) // 6)
+                if k in seen:
+                    continue
+                seen.add(k)
+                item = {"name": clean, "cx": int(cx), "cy": int(cy)}
+                if low in _MODAL_QTY_WORDS:
+                    qty_hits.append(item)
+                elif low in _MODAL_AFFIRM_WORDS:
+                    aff_hits.append(item)
+                elif low in _MODAL_DISMISS_WORDS:
+                    dis_hits.append(item)
+            if qty_hits:
+                return qty_hits[:2] + dis_hits[:1]
+            if aff_hits and dis_hits:
+                return aff_hits[:2] + dis_hits[:2]
+            return []
+    except Exception:
+        return []
+
+
 def _detect_canvas_seat_map_ready() -> bool:
-    """Return True when the active browser page shows a loaded visual <canvas> seat layout (Available/Sold legend, sparse DOM body)."""
+    """Return True when the active browser page shows an unobstructed visual <canvas> seat layout."""
     try:
         sh_s = pyautogui.size()[1]
         with auto.UIAutomationInitializerInThread():
@@ -2599,6 +2673,9 @@ def _detect_canvas_seat_map_ready() -> bool:
             lows = " | ".join((nm or "").strip().lower() for nm, _, _, _ in txts)
             has_legend = ("available" in lows and ("sold" in lows or "selected" in lows)) or ("zoomed in/out" in lows)
             if not has_legend:
+                return False
+
+            if _detect_blocking_overlay_buttons(doc=doc):
                 return False
 
             inter = _uia_find_all_cached(doc, tuple(INTERACTIVE_TYPES), budget=0.05, max_scan=30) or []
@@ -2708,10 +2785,12 @@ def _verify_after_action(
                 max_wait=2.1 if wait_canvas else (1.9 if post_change_settle > 0.0 else 1.6),
                 settle_stable=bool(wait_canvas or post_change_settle > 0.0),
             )
-        if wait_canvas and not _detect_canvas_seat_map_ready():
+            if post_change_settle > 0.0 and not _detect_blocking_overlay_buttons():
+                _abort_wait(min(0.22, float(post_change_settle)))
+        if wait_canvas and not _detect_canvas_seat_map_ready() and not _detect_blocking_overlay_buttons():
             dl_cv = time.monotonic() + 2.0
             while time.monotonic() < dl_cv:
-                if _detect_canvas_seat_map_ready():
+                if _detect_canvas_seat_map_ready() or _detect_blocking_overlay_buttons():
                     break
                 if _abort_wait(0.14):
                     break
@@ -2722,7 +2801,8 @@ def _verify_after_action(
         canvas_rows_data: list[dict] = []
         win_cv_low = (after_title or "").lower()
         is_seat_site = bool(wait_canvas or any(k in win_cv_low for k in ("bookmyshow", "seat", "ticket", "paytm", "district", "inox", "pvr")))
-        if is_seat_site and _detect_canvas_seat_map_ready():
+        blk_overlay = _detect_blocking_overlay_buttons() if (is_seat_site or post_change_settle > 0.0) else []
+        if is_seat_site and not blk_overlay and _detect_canvas_seat_map_ready():
             canvas_rows_data = _extract_canvas_seat_rows()
             result["seat_map_canvas_ready"] = True
             if canvas_rows_data:
@@ -2730,9 +2810,24 @@ def _verify_after_action(
             result["next_step"] = (
                 "Seat map <canvas> is LOADED with red row `y=...` pointers along the left AND exact `(x, y)` per seat in `canvas_seat_rows`! "
                 "NO seat is selected yet until a 'Pay' button appears (do NOT click top-bar showtimes, scroll away, or claim a seat is selected early!). "
-                "Look at the left red `y=...` beside the target row letter (e.g. H -> y=724), look up the seat number in `canvas_seat_rows[...]['avail']` (or nearest available seat if sold), "
-                "and call click_screen(x, y) DIRECTLY using those exact coordinates, then verify 'Pay' appears."
+                "For 2+ tickets, prefer a `pair_x` coordinate (adjacent green seats) in `canvas_seat_rows`; otherwise pick a green `avail` coordinate at the target row's red `y=...`, "
+                "call click_screen(x, y) ONCE, and verify 'Pay' appears."
             )
+        elif blk_overlay:
+            blk_names = [b["name"] for b in blk_overlay[:4]]
+            blk_lows = {b["name"].lower() for b in blk_overlay}
+            result["modal_blocking"] = True
+            result["blocking_buttons"] = blk_names
+            if any(q in blk_lows for q in _MODAL_QTY_WORDS):
+                result["next_step"] = (
+                    f"Seat/quantity modal ({', '.join(repr(n) for n in blk_names[:2])}) is covering the screen. "
+                    "Select the requested count if needed and click 'Select Seats' BEFORE trying to pick seats on the map!"
+                )
+            else:
+                result["next_step"] = (
+                    f"A blocking confirmation modal ({', '.join(repr(n) for n in blk_names[:2])}) is open on screen. "
+                    "Payment/QR screen is NOT open yet — NEVER claim Payment/QR is open! Click the confirmation button (e.g. 'Accept') now."
+                )
 
     seq_before = getattr(_LAST_CAPTURE_THUMB, "seq", 0)
     try:
