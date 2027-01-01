@@ -60,8 +60,28 @@ def get_user_env_path() -> pathlib.Path:
     return get_user_config_dir() / ".env"
 
 
+def _frozen_workspace_dir() -> pathlib.Path | None:
+    """Return repo root when running frozen from <repo>\\dist so dev .env stays identical to desktop_jarvis.py."""
+    if not is_frozen():
+        return None
+    try:
+        exe_dir = pathlib.Path(sys.executable).resolve().parent
+        if (
+            exe_dir.name.lower() == "dist"
+            and (exe_dir.parent / "desktop_jarvis.py").exists()
+            and (exe_dir.parent / ".env").exists()
+        ):
+            return exe_dir.parent
+    except OSError:
+        pass
+    return None
+
+
 def get_save_env_path() -> pathlib.Path:
     """Choose the target .env path when saving keys from the setup UI."""
+    ws_dir = _frozen_workspace_dir()
+    if ws_dir is not None and os.access(ws_dir, os.W_OK):
+        return ws_dir / ".env"
     if is_frozen():
         return get_user_env_path()
     repo_env = pathlib.Path(__file__).resolve().parent / ".env"
@@ -78,8 +98,11 @@ def get_env_search_paths() -> list[pathlib.Path]:
     """Return candidate .env paths ordered by priority."""
     paths: list[pathlib.Path] = []
     if is_frozen():
-        paths.append(get_user_env_path())
         paths.append(pathlib.Path(sys.executable).resolve().parent / ".env")
+        ws_dir = _frozen_workspace_dir()
+        if ws_dir is not None:
+            paths.append(ws_dir / ".env")
+        paths.append(get_user_env_path())
     else:
         base_dir = pathlib.Path(__file__).resolve().parent
         paths.append(base_dir / ".env")
