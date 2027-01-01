@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     import pyautogui
     import re
     import screen_recall
+    import screen_xray
     import subprocess
     import system_controls
     import time
@@ -249,6 +250,100 @@ def _find_recent_screenshots(max_age_secs: float = 1800.0, limit: int = 5) -> li
     return out[:limit]
 
 
+_SYS_CTRL_DOMAIN_SPECS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    (
+        "bluetooth",
+        ("bluetooth", "blue tooth", "bt"),
+        "Use system_control(action='bluetooth', mode='on'/'off'/'toggle'/'get') for Bluetooth.",
+    ),
+    (
+        "wifi",
+        ("wifi", "wi-fi", "wi fi", "wlan", "internet", "network", "hotspot"),
+        "Use system_control(action='wifi', mode='on'/'off'/'toggle'/'get') for Wi-Fi.",
+    ),
+    (
+        "brightness",
+        ("brightness", "bright", "dim", "dimmer", "backlight"),
+        "Use system_control(action='brightness', mode='set'/'up'/'down'/'get', value=...) for brightness.",
+    ),
+    (
+        "volume",
+        ("volume", "loudness", "mute", "unmute", "speaker", "speakers", "audio", "sound"),
+        "Volume is NOT a system_control action — use press_hotkey(['volumeup'/'volumedown'/'volumemute']) or OS audio controls instead.",
+    ),
+    (
+        "dark_mode",
+        ("dark mode", "light mode", "dark theme", "light theme", "night mode"),
+        "Use system_control(action='dark_mode', mode='on'/'off'/'toggle'/'get') for theme.",
+    ),
+    (
+        "battery",
+        ("battery", "charging", "charge", "charger"),
+        "Use system_control(action='battery') for battery status.",
+    ),
+    (
+        "cpu_ram",
+        ("cpu", "ram", "memory", "processor"),
+        "Use system_control(action='cpu_ram') for CPU & RAM telemetry.",
+    ),
+    (
+        "lock_pc",
+        ("lock pc", "lock my pc", "lock laptop", "lock my laptop", "lock computer", "lock screen", "lock workstation"),
+        "Use system_control(action='lock_pc') to lock the PC.",
+    ),
+    (
+        "screenshot",
+        ("screenshot", "screen shot", "capture screen", "snip"),
+        "Use system_control(action='screenshot', folder=...) to take a screenshot.",
+    ),
+)
+
+
+def _check_system_control_intent_mismatch(raw_action: str, utterance: str) -> dict | None:
+    """Block wrong-domain system_control substitutions (e.g. toggling Wi-Fi when the user asked about Bluetooth)."""
+    canon = system_controls.canonical_system_action(raw_action)
+    if not canon or canon == "get_status":
+        return None
+    utt_low = str(utterance or "").strip().lower()
+    if not utt_low:
+        return None
+    if "| latest user change:" in utt_low:
+        tail = utt_low.split("| latest user change:")[-1].strip()
+        if any(
+            any(re.search(rf"\b{re.escape(kw)}\b", tail) for kw in keywords)
+            for _, keywords, _ in _SYS_CTRL_DOMAIN_SPECS
+        ):
+            utt_low = tail
+
+    mentioned: list[tuple[str, str]] = [
+        (domain, hint)
+        for domain, keywords, hint in _SYS_CTRL_DOMAIN_SPECS
+        if any(re.search(rf"\b{re.escape(kw)}\b", utt_low) for kw in keywords)
+    ]
+    if not mentioned or canon in {dom for dom, _ in mentioned}:
+        return None
+
+    other_names = ", ".join(dom for dom, _ in mentioned)
+    other_hints = " ".join(hint for _, hint in mentioned)
+    return {
+        "ok": False,
+        "blocked_domain_mismatch": True,
+        "error": (
+            f"Blocked system_control(action='{raw_action}'): user asked about {other_names}, "
+            f"not '{canon}'. {other_hints}"
+        ),
+    }
+
+
+def _extract_ocr_text_lines(pil_im, *, timeout: float = 1.8) -> list[str]:
+    """Run local Windows OCR on an image and return non-empty text lines."""
+    try:
+        lines = _ocr_extract_lines(img=pil_im, timeout=timeout)
+        return [str(ln.get("t") or "").strip() for ln in lines if str(ln.get("t") or "").strip()]
+    except Exception:
+        return []
+
+
 def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
     """Execute a desktop tool safely. Returns (response_dict, optional_jpeg_b64)."""
     global _LAST_SEARCH_CLICK_TS, _LAST_CLICKED_UI_TARGET, _LAST_SEARCH_TYPED, _LAST_SEARCH_TYPED_TS, _PREFERRED_BROWSER, _LAST_MEDIA_INTENT, _LAST_MEDIA_TOGGLE_TS, _LAST_MEDIA_TOGGLE_INTENT, _LAST_PAUSE_ACTION_TS, _LAST_PLAY_ACTION_TS, _LAST_WEB_TRANSITION_TS, _LAST_SCREENSHOT_PATH
@@ -275,13 +370,6 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         app_f = str(args.get("app") or "").strip()
         reopen_f = bool(args.get("reopen", False))
 
-        def _recall_ocr(pil_im) -> list[str]:
-            try:
-                lines = _ocr_extract_lines(img=pil_im, timeout=1.8)
-                return [str(ln.get("t") or "").strip() for ln in lines if str(ln.get("t") or "").strip()]
-            except Exception:
-                return []
-
         def _recall_open_url(u: str) -> dict:
             r_u, _ = run_tool("open_app", {"name": u})
             return r_u
@@ -301,11 +389,32 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             window_minutes=float(w_min) if w_min is not None else None,
             app_filter=app_f,
             reopen=reopen_f,
-            local_ocr_fn=_recall_ocr,
+            local_ocr_fn=_extract_ocr_text_lines,
             gemini_keys=keys_rec,
             model_names=models_rec,
             open_url_fn=_recall_open_url,
             focus_window_fn=_recall_focus_win,
+        )
+    if name == "xray_screen":
+        q_xr = str(args.get("query") or "").strip() or (_LAST_USER_UTTERANCE or "")
+        focus_xr = str(args.get("focus") or "").strip()
+        try:
+            keys_xr = load_gemini_keys()
+        except Exception:
+            keys_xr = []
+        models_xr = list(dict.fromkeys([_planner_model(), _fast_model()]))
+        return (
+            screen_xray.xray_screen(
+                query=q_xr,
+                focus=focus_xr,
+                local_ocr_fn=lambda im: _extract_ocr_text_lines(im, timeout=1.6),
+                gemini_keys=keys_xr,
+                gemini_models=models_xr,
+                status_cb=_report_status,
+                total_budget_secs=23.0,
+                cancel_fn=lambda: bool(APP_EXIT.is_set() or TURN_ABORT.is_set()),
+            ),
+            None,
         )
     if name == "transform_and_send_file":
         fq_t = str(args.get("file_query") or "").strip()
@@ -703,6 +812,12 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         )
         return res_del, capture_screen_jpeg_b64(grid=True) if not res_del.get("ok") else None
     if name == "system_control":
+        mismatch_err = _check_system_control_intent_mismatch(
+            str(args.get("action") or ""),
+            _LAST_USER_UTTERANCE,
+        )
+        if mismatch_err is not None:
+            return mismatch_err, None
         sc_res = system_controls.run_system_control(args)
         if sc_res.get("ok") and str(sc_res.get("action") or "") == "screenshot" and sc_res.get("path"):
             _LAST_SCREENSHOT_PATH = (str(sc_res["path"]), time.time())

@@ -1353,7 +1353,21 @@ _FEATURES_CATALOG = [
         "SYSTEM",
         "Windows Controls & Quick Screenshots",
         [
-            "Controls brightness, Wi-Fi, Dark Mode, Lock PC, battery/CPU info, and saves screenshots.",
+            "Controls brightness, Wi-Fi, Bluetooth, Dark Mode, Lock PC, battery/CPU info, and saves screenshots.",
+        ],
+    ),
+    (
+        "SCREEN X-RAY",
+        "Live Deal & GitHub Repo Lookup",
+        [
+            "Checks live Flipkart/Amazon prices or finds GitHub tools shown on screen without switching tabs.",
+        ],
+    ),
+    (
+        "AI ROUTER",
+        "Hybrid Groq & Gemini (.env Toggles)",
+        [
+            "Switches Screen X-Ray and background helpers live between Groq and Gemini with automatic failover.",
         ],
     ),
 ]
@@ -1363,6 +1377,7 @@ _VOICE_EXAMPLES = [
     ("Media", '"Play Shape of You"  •  "Pause"  •  "Go fullscreen"  •  "Skip 30s ahead"  •  "Mute"'),
     ("Chats & Files", '"Send resume to Shashank"  •  "Read PAN number without opening"  •  "Send this QR to my number"'),
     ("Time-Machine", '"What error did I see 15 min ago?"  •  "Pull back up that GitHub repo"'),
+    ("Screen X-Ray", '"Check if this laptop price is good"  •  "Find that GitHub tool in this video"  •  "Open the Flipkart deal"'),
     ("File Studio", '"Compress resume under 1 MB and send"  •  "Convert PAN PNG to JPG under 200 KB"'),
     ("System & Safety", '"Lower brightness to 40%"  •  "Take a screenshot"  •  "Stop"  •  "Quit Jarvis"'),
 ]
@@ -2027,6 +2042,23 @@ def _cg_emblem_icon(kind: str, box_px: int, tint_rgb: tuple[int, int, int]) -> I
         d.rounded_rectangle((S * 0.44, S * 0.38, S * 0.76, S * 0.74), radius=S * 0.06, outline=col, fill=(*tint_rgb, 90), width=w)
         d.line((S * 0.52, S * 0.51, S * 0.68, S * 0.51), fill=col, width=w)
         d.line((S * 0.52, S * 0.61, S * 0.64, S * 0.61), fill=col, width=w)
+    elif kind == "xray":
+        r_g = S * 0.20
+        gx, gy = S * 0.44, S * 0.44
+        d.ellipse((gx - r_g, gy - r_g, gx + r_g, gy + r_g), outline=col, fill=(*tint_rgb, 55), width=w)
+        d.line((gx + r_g * 0.68, gy + r_g * 0.68, S * 0.76, S * 0.76), fill=col, width=max(w + 1, round(w * 1.2)))
+        d.line((gx - S * 0.07, gy, gx + S * 0.07, gy), fill=col, width=max(2, w - 1))
+        d.line((gx, gy - S * 0.07, gx, gy + S * 0.07), fill=col, width=max(2, w - 1))
+    elif kind == "router":
+        nr = S * 0.085
+        left_pt = (S * 0.30, cy)
+        top_r = (S * 0.68, S * 0.33)
+        bot_r = (S * 0.68, S * 0.67)
+        d.line((left_pt[0], left_pt[1], top_r[0], top_r[1]), fill=col, width=w)
+        d.line((left_pt[0], left_pt[1], bot_r[0], bot_r[1]), fill=col, width=w)
+        d.line((top_r[0], top_r[1], bot_r[0], bot_r[1]), fill=col, width=max(2, w - 1))
+        for nx, ny, fill_n in ((left_pt[0], left_pt[1], col), (top_r[0], top_r[1], (*tint_rgb, 210)), (bot_r[0], bot_r[1], (*tint_rgb, 140))):
+            d.ellipse((nx - nr, ny - nr, nx + nr, ny + nr), fill=fill_n, outline=col, width=max(2, w - 1))
 
     out = im.resize((box_px, box_px), Image.Resampling.LANCZOS)
     _CG_ICON_CACHE[key] = out
@@ -2119,8 +2151,18 @@ _FEATURES_BENTO: tuple[tuple[str, tuple[int, int, int], str, str, str, tuple[str
     ),
     (
         "system", _CG_RGB["slate"], "SYSTEM", "Windows Controls & Text Bar",
-        "Adjusts brightness, Wi-Fi, Dark Mode, Lock PC, system status & instant screenshots.",
+        "Adjusts brightness, Wi-Fi, Bluetooth, Dark Mode, Lock PC, system status & screenshots.",
         ("Brightness", "Screenshots", "Talk / Type"),
+    ),
+    (
+        "xray", _CG_RGB["teal"], "SCREEN X-RAY", "Live Deal & Repo Lookup",
+        "Checks Flipkart/Amazon prices or finds GitHub tools shown on screen without leaving your tab.",
+        ("Live Deals", "GitHub Lookup", "No Tab Switch"),
+    ),
+    (
+        "router", _CG_RGB["violet"], "AI ROUTER", "Hybrid Groq & Gemini (.env)",
+        "Toggles X-Ray, WhatsApp replies, Visual Monitors, Recall & image reader live via .env.",
+        ("Groq + Gemini", "Auto Failover", "Live .env"),
     ),
 )
 
@@ -2129,6 +2171,7 @@ _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...]
     ("media", _CG_RGB["emerald"], "Music & Video", ('"Play Shape of You"', '"Pause"', '"Go fullscreen"', '"Skip 30s ahead"', '"Mute"')),
     ("chat_files", _CG_RGB["teal"], "Chats & File Reader", ('"Send resume to Shashank"', '"Send this QR to my number"', '"Read PAN number without opening"')),
     ("recall", _CG_RGB["blue"], "Visual Time-Machine", ('"What error did I see 15 min ago?"', '"What was that Amazon price?"', '"Pull back up that GitHub repo"')),
+    ("xray", _CG_RGB["teal"], "Live Screen X-Ray", ('"Check if this laptop price is good"', '"Compare on Flipkart and Amazon"', '"Find that GitHub tool in this video"')),
     ("transform", _CG_RGB["emerald"], "Offline File Studio", ('"Compress Verisk PDF under 1 MB"', '"Convert PAN PNG to JPG under 200 KB"', '"Extract pages 1-2"')),
     ("system", _CG_RGB["slate"], "System & Safety", ('"Lower brightness to 40%"', '"Take a screenshot"', '"Stop"', '"Quit Jarvis"')),
 )
@@ -4035,6 +4078,7 @@ class _DesktopWorkspacePanel:
 
         elif tab_id == "about":
             keys_cnt = len(jarvis_config.load_gemini_keys())
+            groq_cnt = len(jarvis_config.load_groq_keys()) if hasattr(jarvis_config, "load_groq_keys") else 0
             cfg = jarvis_config.load_ui_settings()
 
             # Hero Orb Badge Card
@@ -4055,16 +4099,21 @@ class _DesktopWorkspacePanel:
             live_m = getattr(self.overlay.args, "model", None) or mcfg.get("GEMINI_LIVE_MODEL", "gemini-4-live")
             models_summary = (
                 f"Live: {live_m}  •  Planner: {mcfg.get('DESKTOP_PLANNER_MODEL', 'gemini-3.5-flash')}\n"
-                f"Fast: {mcfg.get('GEMINI_FAST_MODEL', 'gemini-3.5-flash-lite')}  •  "
+                f"Gemini — Fast: {mcfg.get('GEMINI_FAST_MODEL', 'gemini-3.5-flash-lite')}  •  "
                 f"Decision: {mcfg.get('GEMINI_DECISION_MODEL', 'gemini-decision-2')}  •  "
-                f"Embed: {mcfg.get('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001')}"
+                f"Embed: {mcfg.get('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001')}\n"
+                f"Groq — Search: {mcfg.get('GROQ_SEARCH_MODEL', 'openai/gpt-oss-20b')}  •  "
+                f"Vision: {mcfg.get('GROQ_VISION_MODEL', 'qwen/qwen3.8-27b')}  •  "
+                f"Fast: {mcfg.get('GROQ_FAST_MODEL', 'llama-3.1-8b-instant')}\n"
+                f"Providers — X-Ray: {mcfg.get('SCREEN_XRAY_PROVIDER', 'auto')}  •  "
+                f"Helpers: {mcfg.get('LLM_HELPER_PROVIDER', 'gemini')}"
             ) if mcfg else live_m
             rows = [
                 ("Live Model", live_m),
                 ("Models (.env)", models_summary),
                 ("Active Voice & Tempo", f"{cfg['voice']}  •  {float(cfg['spoken_speed']):g}x"),
                 ("Screen Vision", f"{'Enabled' if self.overlay.live else 'On demand'}  •  {self.overlay.fps:g} FPS"),
-                ("API Keys Configured", f"{keys_cnt} key{'s' if keys_cnt != 1 else ''} ready (stored locally)"),
+                ("API Keys Configured", f"{keys_cnt} Gemini  •  {groq_cnt} Groq key{'s' if groq_cnt != 1 else ''} ready (stored locally)"),
                 ("Config Directory", str(jarvis_config.get_user_config_dir())),
             ]
             cy = y

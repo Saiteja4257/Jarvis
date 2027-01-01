@@ -529,8 +529,8 @@ def _query_gemini_recall(
     models: list[str],
     timeout: float = 6.5,
 ) -> dict[str, Any] | None:
-    """Inspect top candidate frames together in one single multimodal Gemini request."""
-    if not keys or not candidates:
+    """Inspect top candidate frames together in one single multimodal Gemini or Groq request."""
+    if not candidates:
         return None
     parts: list[dict[str, Any]] = []
     frame_meta: list[str] = []
@@ -552,6 +552,43 @@ def _query_gemini_recall(
         '"extracted_text": "verbatim snippet/price/error/repo", "reopen_url": "https://... if applicable else empty string"}'
     )
     parts.append({"text": prompt})
+
+    try:
+        import llm_router
+
+        mode_sr, groq_keys_sr = llm_router.route_config("SCREEN_RECALL_PROVIDER")
+        if mode_sr in ("groq", "auto"):
+            if groq_keys_sr:
+                g_parts: list[dict[str, Any]] = []
+                for p_it in parts:
+                    if "text" in p_it:
+                        g_parts.append({"type": "text", "text": p_it["text"]})
+                    elif "inlineData" in p_it:
+                        inl = p_it["inlineData"]
+                        g_parts.append({
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{inl.get('mimeType', 'image/jpeg')};base64,{inl.get('data', '')}"},
+                        })
+                raw_g, _ = llm_router.call_groq_chat(
+                    feature_key="SCREEN_RECALL_PROVIDER",
+                    content_parts=g_parts,
+                    vision=True,
+                    temperature=0.0,
+                    max_tokens=512,
+                    timeout=timeout,
+                    api_keys=groq_keys_sr,
+                )
+                parsed_g = llm_router.extract_json_dict(raw_g)
+                if parsed_g is not None:
+                    parsed_g["_provider"] = "groq"
+                    return parsed_g
+            if mode_sr == "groq":
+                return None
+    except Exception:
+        pass
+
+    if not keys:
+        return None
     body = json.dumps({
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
@@ -728,7 +765,7 @@ def recall_screen_history(
     via = "local_ocr_metadata"
 
     if isinstance(vision_res, dict):
-        via = "gemini_vision_recall"
+        via = "groq_vision_recall" if vision_res.get("_provider") == "groq" else "gemini_vision_recall"
         found = bool(vision_res.get("found", True))
         try:
             idx_v = int(vision_res.get("best_index", 0))

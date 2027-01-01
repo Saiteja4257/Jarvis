@@ -94,7 +94,7 @@ def get_env_search_paths() -> list[pathlib.Path]:
 
 def _clean_key(val: str) -> str:
     v = (val or "").strip().strip('"').strip("'").strip()
-    if not v or v == PLACEHOLDER_KEY:
+    if not v or v == PLACEHOLDER_KEY or v.upper().startswith("PASTE_"):
         return ""
     return v
 
@@ -125,22 +125,54 @@ MODEL_ENV_DEFAULTS: dict[str, str] = {
     "GEMINI_FAST_MODEL": "gemini-3.5-flash-lite",
     "GEMINI_DECISION_MODEL": "gemini-decision-2",
     "GEMINI_EMBEDDING_MODEL": "gemini-embedding-001",
+    "GROQ_SEARCH_MODEL": "openai/gpt-oss-20b",
+    "GROQ_VISION_MODEL": "qwen/qwen3.8-27b",
+    "GROQ_FAST_MODEL": "llama-3.1-8b-instant",
+    "GROQ_REASONING_EFFORT": "low",
+    "SCREEN_XRAY_PROVIDER": "auto",
+    "LLM_HELPER_PROVIDER": "gemini",
+    "WA_REPLY_PROVIDER": "",
+    "WA_EXTRACT_PROVIDER": "",
+    "VISUAL_MONITOR_PROVIDER": "",
+    "SCREEN_RECALL_PROVIDER": "",
+    "DISK_IMAGE_PROVIDER": "",
 }
+
+_ENV_FILE_SNAPSHOT: dict[str, str] = {}
 
 
 def apply_env_defaults() -> None:
-    """Populate os.environ defaults (such as Gemini models and GEMINI_LIVE_VOICE) from .env files."""
+    """Populate os.environ defaults (Gemini/Groq models, voice, provider) from .env files."""
     for env_path in reversed(get_env_search_paths()):
         for k, v in read_env_file(env_path).items():
-            if k not in os.environ and v and v != PLACEHOLDER_KEY:
-                os.environ[k] = v
+            clean_v = _clean_key(v)
+            if not clean_v:
+                continue
+            _ENV_FILE_SNAPSHOT[k] = clean_v
+            if k not in os.environ:
+                os.environ[k] = clean_v
+
+
+def get_env_setting(key: str, default: str = "", *, prefer_env_file: bool = True) -> str:
+    """Resolve an editable .env setting cleanly, picking up live .env edits while respecting process overrides."""
+    raw_env = _clean_key(os.getenv(key, ""))
+    if raw_env and raw_env != _ENV_FILE_SNAPSHOT.get(key, ""):
+        return raw_env
+    if prefer_env_file:
+        for env_path in get_env_search_paths():
+            val = _clean_key(read_env_file(env_path).get(key, ""))
+            if val:
+                return val
+    if raw_env:
+        return raw_env
+    return default
 
 
 def get_model_config() -> dict[str, str]:
-    """Return all active Gemini model names resolved from .env / environment variables with defaults."""
+    """Return all active Gemini and Groq model names resolved from .env / environment variables with defaults."""
     apply_env_defaults()
     return {
-        k: (os.getenv(k, default).strip() or default)
+        k: (get_env_setting(k, default).strip() or default)
         for k, default in MODEL_ENV_DEFAULTS.items()
     }
 
@@ -382,8 +414,12 @@ def apply_startup_settings(args, argv: list[str] | None = None, settings_path: p
     return cfg
 
 
-def load_gemini_keys(inline_key: str = "") -> list[str]:
-    """Return all unique configured Gemini API keys across inline override, .env files, and env vars."""
+def _load_prefixed_keys(
+    prefixes: tuple[str, ...],
+    env_vars: tuple[str, ...],
+    inline_key: str = "",
+) -> list[str]:
+    """Return unique API keys matching prefixes across inline override, live .env files, and os.environ."""
     keys: list[str] = []
 
     def _add(val: str) -> None:
@@ -394,18 +430,41 @@ def load_gemini_keys(inline_key: str = "") -> list[str]:
     if inline_key:
         _add(inline_key)
 
+    for env_var in env_vars:
+        val_ev = os.getenv(env_var)
+        if val_ev and _clean_key(val_ev) != _ENV_FILE_SNAPSHOT.get(env_var, ""):
+            _add(val_ev)
+
     for env_path in get_env_search_paths():
         env_map = read_env_file(env_path)
         for k, v in env_map.items():
-            if k.startswith("GEMINI_API_KEY") or k.startswith("GOOGLE_API_KEY"):
+            if any(k.startswith(pfx) for pfx in prefixes):
                 _add(v)
 
-    for env_var in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GOOGLE_API_KEY"):
+    for env_var in env_vars:
         val = os.getenv(env_var)
         if val:
             _add(val)
 
     return keys
+
+
+def load_gemini_keys(inline_key: str = "") -> list[str]:
+    """Return all unique configured Gemini API keys across inline override, .env files, and env vars."""
+    return _load_prefixed_keys(
+        ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GOOGLE_API_KEY"),
+        inline_key=inline_key,
+    )
+
+
+def load_groq_keys(inline_key: str = "") -> list[str]:
+    """Return all unique configured Groq API keys across inline override, .env files, and env vars."""
+    return _load_prefixed_keys(
+        ("GROQ_API_KEY",),
+        ("GROQ_API_KEY", "GROQ_API_KEY_2", "GROQ_API_KEY_3"),
+        inline_key=inline_key,
+    )
 
 
 def load_gemini_key_pair(inline_key: str = "") -> tuple[str, str]:

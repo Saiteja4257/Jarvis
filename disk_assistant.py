@@ -1883,6 +1883,42 @@ def _read_binary_via_gemini(
 
     keys = _load_api_keys_fast()
     models = _get_reader_models()
+    if mime.startswith("image/"):
+        try:
+            import llm_router
+
+            mode_di, groq_keys_di = llm_router.route_config("DISK_IMAGE_PROVIDER")
+            if mode_di in ("groq", "auto"):
+                if groq_keys_di:
+                    txt_g, model_g = llm_router.call_groq_chat(
+                        feature_key="DISK_IMAGE_PROVIDER",
+                        content_parts=[
+                            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_data}"}},
+                            {"type": "text", "text": prompt},
+                        ],
+                        vision=True,
+                        temperature=0.0,
+                        max_tokens=1024,
+                        timeout=min(float(timeout), 8.0),
+                        api_keys=groq_keys_di,
+                    )
+                    if txt_g:
+                        return {
+                            "ok": True,
+                            "read": True,
+                            "opened": False,
+                            "path": path,
+                            "name": os.path.basename(path),
+                            "ext": ext,
+                            "via": f"groq_{model_g}",
+                            "content": txt_g,
+                            "char_count": len(txt_g),
+                            "truncated": False,
+                        }
+                if mode_di == "groq":
+                    keys = []
+        except Exception:
+            pass
     last_err = ""
     if keys and models:
         body = json.dumps({

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     import disk_assistant
     import io
     import json
+    import llm_router
     import numpy as np
     import os
     import pyautogui
@@ -573,9 +574,9 @@ def _generate_monitor_reply(
         "Match the requested language/style (e.g. playful Tenglish / Telugu-English banter or roast if requested), stay witty without severe profanity or slurs, and keep it to 1 short punchy sentence."
     )
 
-    def _build_body(inc: str, ctx: list[str], dlg: list[str] | tuple[str, ...]) -> bytes:
+    def _build_prompt(inc: str, ctx: list[str], dlg: list[str] | tuple[str, ...]) -> str:
         dlg_block = ("Recent conversation:\n" + "\n".join(dlg[-6:]) + "\n") if dlg else f"Recent incoming messages: {json.dumps(ctx[-4:], ensure_ascii=False)}\n"
-        prompt = (
+        return (
             f"Friend/Contact: {friend_name or 'Friend'}\n"
             f"{dlg_block}"
             f"Newest incoming message to reply to: {inc}\n"
@@ -583,11 +584,33 @@ def _generate_monitor_reply(
             f"Do NOT repeat any of these previous replies: {list(avoid_replies)[-6:]}\n"
             "Write a fresh, directly relevant 1-line reply:"
         )
+
+    def _build_body(inc: str, ctx: list[str], dlg: list[str] | tuple[str, ...]) -> bytes:
         return json.dumps({
             "systemInstruction": {"parts": [{"text": sys_msg}]},
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "contents": [{"role": "user", "parts": [{"text": _build_prompt(inc, ctx, dlg)}]}],
             "generationConfig": {"temperature": 0.65, "maxOutputTokens": 96},
         }).encode("utf-8")
+
+    mode_wr, groq_keys_wr = llm_router.route_config("WA_REPLY_PROVIDER")
+    if mode_wr in ("groq", "auto"):
+        if groq_keys_wr:
+            raw_g, _ = llm_router.call_groq_chat(
+                feature_key="WA_REPLY_PROVIDER",
+                system_text=sys_msg,
+                user_text=_build_prompt(incoming_text, recent_context, recent_dialogue),
+                vision=False,
+                temperature=0.65,
+                max_tokens=96,
+                timeout=4.5,
+                api_keys=groq_keys_wr,
+            )
+            clean_g = _clean_spoken_text(raw_g).strip().strip('"').strip("'")
+            clean_g = " ".join(clean_g.splitlines()).strip()
+            if clean_g:
+                return clean_g
+        if mode_wr == "groq":
+            return ""
 
     candidates = list(dict.fromkeys([_fast_model(), _planner_model()]))
     bodies = [
@@ -1669,30 +1692,60 @@ def _extract_wa_file_query_with_llm(incoming_text: str) -> dict | None:
     """Decision-gated fast fallback query extractor when a WhatsApp file request uses natural/mixed phrasing."""
     import urllib.request
 
-    keys = load_gemini_keys()
-    if not keys:
-        return None
-    dec_ans = _call_gemini_decision(
-        str(incoming_text),
-        {
-            "is_file_request": {
-                "type": "noul",
-                "instructions": "Is the sender asking the user to send, share, or look up a local file, document, PDF, slides, sheet, photo, video, or archive?",
+    def _parse_extract_obj(obj: dict) -> dict | None:
+        if obj.get("is_file_request") and str(obj.get("query") or obj.get("file_type") or "").strip():
+            return {
+                "query": str(obj.get("query") or "").strip(),
+                "file_type": str(obj.get("file_type") or "").strip().lower(),
             }
-        },
-        keys=keys,
-        timeout=2.2,
-    )
-    if dec_ans is not None:
-        gate = dec_ans.get("is_file_request") or {}
-        if float(gate.get("noul") or 0.0) < 0.45:
+        return None
+
+    mode_we, groq_keys_we = llm_router.route_config("WA_EXTRACT_PROVIDER")
+    keys = load_gemini_keys()
+
+    if mode_we != "groq":
+        if not keys:
             return None
+        dec_ans = _call_gemini_decision(
+            str(incoming_text),
+            {
+                "is_file_request": {
+                    "type": "noul",
+                    "instructions": "Is the sender asking the user to send, share, or look up a local file, document, PDF, slides, sheet, photo, video, or archive?",
+                }
+            },
+            keys=keys,
+            timeout=2.2,
+        )
+        if dec_ans is not None:
+            gate = dec_ans.get("is_file_request") or {}
+            if float(gate.get("noul") or 0.0) < 0.45:
+                return None
 
     prompt = (
         "Does this WhatsApp message ask to send a local file/document/photo/slides? "
         f"Message: {incoming_text!r}\n"
         'Reply ONLY strict JSON: {"is_file_request": true/false, "query": "clean keywords", "file_type": "pdf/doc/ppt/excel/archive/image/video or empty"}'
     )
+    if mode_we in ("groq", "auto"):
+        if groq_keys_we:
+            raw_g, _ = llm_router.call_groq_chat(
+                feature_key="WA_EXTRACT_PROVIDER",
+                user_text=prompt,
+                vision=False,
+                temperature=0.0,
+                max_tokens=64,
+                timeout=2.2,
+                api_keys=groq_keys_we,
+            )
+            obj_g = llm_router.extract_json_dict(raw_g)
+            if obj_g is not None:
+                return _parse_extract_obj(obj_g)
+        if mode_we == "groq":
+            return None
+
+    if not keys:
+        return None
     body = json.dumps({
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.0, "maxOutputTokens": 64},
@@ -1708,15 +1761,9 @@ def _extract_wa_file_query_with_llm(incoming_text: str) -> dict | None:
                 str(p.get("text") or "")
                 for p in (((data.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
             ).strip()
-            m_j = re.search(r"\{.*\}", txt, re.DOTALL)
-            if m_j:
-                obj = json.loads(m_j.group(0))
-                if obj.get("is_file_request") and str(obj.get("query") or obj.get("file_type") or "").strip():
-                    return {
-                        "query": str(obj.get("query") or "").strip(),
-                        "file_type": str(obj.get("file_type") or "").strip().lower(),
-                    }
-                return None
+            obj = llm_router.extract_json_dict(txt)
+            if obj is not None:
+                return _parse_extract_obj(obj)
         except Exception:
             continue
     return None
@@ -2797,37 +2844,59 @@ def _check_visual_condition(condition: str, target: str = "") -> tuple[bool, str
     except Exception:
         return False, ""
 
+    mode_vm, groq_keys_vm = llm_router.route_config("VISUAL_MONITOR_PROVIDER")
     keys = load_gemini_keys()
     raw_order = keys[1:] + keys[:1] if len(keys) > 1 else keys
 
-    dec_ans = _call_gemini_decision(
-        [
-            {"type": "image", "mime_type": "image/jpeg", "data": b64_img},
-            {"type": "text", "text": f"Active window hint: {target or 'any'}"},
-        ],
-        {
-            "matched": {
-                "type": "noul",
-                "instructions": f"Is this screen monitor condition CLEARLY and CURRENTLY TRUE on the screenshot right now: {cond_s}?",
-            }
-        },
-        keys=raw_order,
-        timeout=3.5,
-    )
-    if dec_ans is not None and isinstance(dec_ans.get("matched"), dict):
-        prob = float(dec_ans["matched"].get("noul") or 0.0)
-        return prob >= 0.72, f"{cond_s} (decision p={prob:.2f})"
-
-    with _MONITOR_GEN_LOCK:
-        lat_snap = dict(_MONITOR_KEY_LATENCY)
-        bad_snap = dict(_MONITOR_BAD_UNTIL)
-    reply_keys = [k for _i, k in sorted(enumerate(raw_order), key=lambda kv: (lat_snap.get(kv[1], 10.0 + kv[0]), kv[0]))]
+    if mode_vm != "groq":
+        dec_ans = _call_gemini_decision(
+            [
+                {"type": "image", "mime_type": "image/jpeg", "data": b64_img},
+                {"type": "text", "text": f"Active window hint: {target or 'any'}"},
+            ],
+            {
+                "matched": {
+                    "type": "noul",
+                    "instructions": f"Is this screen monitor condition CLEARLY and CURRENTLY TRUE on the screenshot right now: {cond_s}?",
+                }
+            },
+            keys=raw_order,
+            timeout=3.5,
+        )
+        if dec_ans is not None and isinstance(dec_ans.get("matched"), dict):
+            prob = float(dec_ans["matched"].get("noul") or 0.0)
+            return prob >= 0.72, f"{cond_s} (decision p={prob:.2f})"
 
     sys_msg = (
         "Inspect the screenshot carefully and decide strictly whether the user's monitor condition is CURRENTLY TRUE on screen. "
         'Reply ONLY JSON: {"matched": true or false, "reason": "short 3-8 word phrase"}.'
     )
     prompt = f"Active window hint: {target or 'any'}\nCondition to check: {cond_s}\nIs this condition visibly TRUE right now?"
+    if mode_vm in ("groq", "auto"):
+        if groq_keys_vm:
+            raw_g, _ = llm_router.call_groq_chat(
+                feature_key="VISUAL_MONITOR_PROVIDER",
+                system_text=sys_msg,
+                content_parts=[
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                    {"type": "text", "text": prompt},
+                ],
+                vision=True,
+                temperature=0.0,
+                max_tokens=64,
+                timeout=4.5,
+                api_keys=groq_keys_vm,
+            )
+            parsed_g = llm_router.extract_json_dict(raw_g)
+            if parsed_g is not None:
+                return bool(parsed_g.get("matched")), str(parsed_g.get("reason") or cond_s).strip()
+        if mode_vm == "groq":
+            return False, ""
+
+    with _MONITOR_GEN_LOCK:
+        lat_snap = dict(_MONITOR_KEY_LATENCY)
+        bad_snap = dict(_MONITOR_BAD_UNTIL)
+    reply_keys = [k for _i, k in sorted(enumerate(raw_order), key=lambda kv: (lat_snap.get(kv[1], 10.0 + kv[0]), kv[0]))]
     body = json.dumps({
         "systemInstruction": {"parts": [{"text": sys_msg}]},
         "contents": [{

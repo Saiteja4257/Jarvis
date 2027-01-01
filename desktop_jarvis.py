@@ -42,7 +42,9 @@ from PIL import Image, ImageGrab
 import jarvis_config
 import disk_assistant
 import file_transform
+import llm_router
 import screen_recall
+import screen_xray
 import system_controls
 
 jarvis_config.apply_env_defaults()
@@ -639,7 +641,7 @@ def _guard_turn_tool_call(
         )
         or (
             name == "system_control"
-            and str(args.get("action") or "").strip().lower() in ("lock_pc", "lock", "lock_screen", "lock_workstation", "wifi", "dark_mode", "dark", "light", "brightness", "screenshot", "save_screenshot")
+            and system_controls.canonical_system_action(str(args.get("action") or "")) in ("lock_pc", "wifi", "bluetooth", "dark_mode", "brightness", "screenshot")
             and str(args.get("mode") or "").strip().lower() not in ("get", "status")
         )
     ):
@@ -2333,7 +2335,7 @@ async def main(
                                         pass
                                 tool_timeout = (
                                     26.0 if name == "open_app"
-                                    else (60.0 if name == "execute_goal" else (18.0 if name == "read_disk_file" else 9.0))
+                                    else (60.0 if name == "execute_goal" else (28.0 if name == "xray_screen" else (18.0 if name == "read_disk_file" else 9.0)))
                                 )
                                 t_tool0 = time.monotonic()
                                 img_b64 = None
@@ -2346,20 +2348,30 @@ async def main(
                                         pending_images.append(img_b64)
                                 except asyncio.TimeoutError:
                                     print(f"[TOOL_TIMEOUT] {name} after {time.monotonic() - t_tool0:.2f}s", flush=True)
-                                    res = {
-                                        "ok": False,
-                                        "timeout": True,
-                                        "error": (
-                                            f"Tool '{name}' timed out after {int(tool_timeout)}s because the active window UI was busy/unresponsive. "
-                                            "Inspect the attached screenshot and click using click_screen(x, y) directly."
-                                        ),
-                                    }
-                                    try:
-                                        fallback_img = await asyncio.to_thread(capture_screen_jpeg_b64, grid=True)
-                                        if fallback_img:
-                                            pending_images.append(fallback_img)
-                                    except Exception:
-                                        pass
+                                    if name == "xray_screen":
+                                        res = {
+                                            "ok": False,
+                                            "timeout": True,
+                                            "error": (
+                                                f"Screen X-Ray timed out after {int(tool_timeout)}s waiting for live web search. "
+                                                "Tell the user briefly without switching tabs unless they ask to open a search page."
+                                            ),
+                                        }
+                                    else:
+                                        res = {
+                                            "ok": False,
+                                            "timeout": True,
+                                            "error": (
+                                                f"Tool '{name}' timed out after {int(tool_timeout)}s because the active window UI was busy/unresponsive. "
+                                                "Inspect the attached screenshot and click using click_screen(x, y) directly."
+                                            ),
+                                        }
+                                        try:
+                                            fallback_img = await asyncio.to_thread(capture_screen_jpeg_b64, grid=True)
+                                            if fallback_img:
+                                                pending_images.append(fallback_img)
+                                        except Exception:
+                                            pass
                                 except Exception as e:
                                     print(f"[TOOL_EXC] {name}: {e!r}", flush=True)
                                     res = {"ok": False, "error": str(e)}

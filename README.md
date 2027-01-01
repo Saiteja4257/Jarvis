@@ -1,6 +1,6 @@
 # Jarvis-Beta (Desktop Jarvis)
 
-A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
+A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
 
 ---
 
@@ -15,7 +15,7 @@ A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`g
 - **Click-Through Top-Bar Mascot:** Per-pixel alpha layered window (`UpdateLayeredWindow` + `WS_EX_NOACTIVATE`) with 4×-supersampled rendering, edge-aware bar expansion (left/center/right), spring bounce, blinking eyes, smooth letter-by-letter floating captions, mic mute, speaker mute (captions-only by default), live-screen toggle, numbered interactive file chooser overlay, and spherical implosion exit animation.
 - **Mascot Menu UI (`≡` Button):** 4×-AA matte charcoal interface with smooth single-window slide+fade transitions, spring scrolling, and 5 tabs:
   - **How to Use** — quick start guide & control overview
-  - **Features** — 8 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, and System Controls
+  - **Features** — 10 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, and Hybrid AI Router
   - **Voice & Shortcuts** — spoken examples across all capabilities & keyboard shortcut reference
   - **Settings** — live customization without hand-editing `.env`
   - **About** — active model, voice, FPS, speed, accent, key count, and config paths
@@ -52,8 +52,16 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 - **Auto Disk Lookup on WhatsApp File Requests & Conditional Monitors (`manage_monitors`):** Monitors `whatsapp_chat` (contextual AI replies + automatic non-sensitive disk file sharing on incoming requests), `window_title`, `ui_element` (e.g., `Skip Ad`), `screen_text` (UIA + OCR), `screen_visual` (AI visual condition checks), and `screen_change`.
 
 ### 8. OS System Controls, Multi-Layer UI Automation & Compound Queuing (`system_controls.py`, `jarvis_vision.py`, `jarvis_apps.py`, `jarvis_media.py`)
-- **Direct OS System Controls (`system_control`):** Adjusts screen brightness (`get`/`set`/`up`/`down`), battery level, CPU & RAM usage, Wi-Fi status/toggle, Windows Dark/Light Mode, Lock PC, and direct screenshot capture to `Pictures`/`Screenshots`/`Desktop`/`Downloads`/`Documents` without opening Settings UI.
+- **Direct OS System Controls (`system_control`):** Adjusts screen brightness (`get`/`set`/`up`/`down`), battery level, CPU & RAM usage, Wi-Fi & Bluetooth status/toggle, Windows Dark/Light Mode, Lock PC, and direct screenshot capture to `Pictures`/`Screenshots`/`Desktop`/`Downloads`/`Documents` without opening Settings UI.
 - **4-Stage UI Targeting & Multi-Browser Control:** Native Windows UIA (`click_ui_element`, `list_ui_elements`, `index`, `near`) -> `Windows.Media.Ocr` -> Set-of-Marks badges (`click_tag`) -> normalized `click_screen`; smooth Unicode typing (`_type_unicode_text`), keyboard-first shortcuts (`press_hotkey`), SPA/canvas grid helpers, cached Start Menu/PWA launching across Chrome, Cốc Cốc, Edge, Brave, and Firefox (`manage_tabs`), and English/Telugu/Tenglish support.
+
+### 9. Live Screen X-Ray — Deal Comparison & Repo Lookup Without Switching Tabs (`screen_xray.py`)
+- **Zero-Interruption Live Web Lookup (`xray_screen`):** Reads the active window title, browser toolbar URL, and screen content without moving the mouse, clicking, or pausing videos — checking Flipkart/Amazon prices, bank/store offers, or GitHub repos shown in videos/posts and flashing a clean 2-line verdict directly under the mascot while saving `top_url` / `sources` for instant follow-up opening (`open_app`).
+- **Groq Speed + Automatic Gemini Failover:** Uses fast Groq Vision (`qwen/qwen3.8-27b`, `~0.6s`) upfront when visual identification helps fix voice STT typos or read unlabeled items, paired with Groq `browser_search` (`openai/gpt-oss-20b` / `120b`, `GROQ_REASONING_EFFORT=low`), and automatically falls back to Gemini `google_search` grounding (`auto` mode) + local Windows OCR when needed.
+
+### 10. Opt-In Hybrid AI Router & Live `.env` Controls (`llm_router.py`, `jarvis_config.py`)
+- **Non-Invasive Master & Per-Feature Toggles (`gemini` | `groq` | `auto`):** Cleanly routes WhatsApp auto-replies (`WA_REPLY_PROVIDER`), incoming WhatsApp file-request extraction (`WA_EXTRACT_PROVIDER`), visual screen monitors (`VISUAL_MONITOR_PROVIDER`), Visual Time-Machine frame selection (`SCREEN_RECALL_PROVIDER`), and disk image reading (`DISK_IMAGE_PROVIDER`), or sets a single master default (`LLM_HELPER_PROVIDER`).
+- **Live Hot-Reload & Key Failover:** Any edits saved to `.env` (`GROQ_API_KEY*`, `GROQ_FAST_MODEL`, `GROQ_VISION_MODEL`, `GROQ_SEARCH_MODEL`, `GROQ_REASONING_EFFORT`, `SCREEN_XRAY_PROVIDER`, `LLM_HELPER_PROVIDER`, or per-feature toggles) apply live on the next tool/helper call without restarting Jarvis, with automatic failover rotation and cooldowns across configured keys.
 
 ---
 
@@ -62,16 +70,18 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 | File | Purpose |
 | :--- | :--- |
 | `desktop_jarvis.py` | Main Gemini Live runtime, audio WSOLA playback, turn guards, tool queue, and live screen streaming hook |
-| `jarvis_prompts.py` | Gemini model config, URL rules, system instructions, API key helpers, and all 26 `TOOLS` declarations |
+| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 27 `TOOLS` declarations |
 | `jarvis_vision.py` | Multi-layer Windows UIA tree walker, persistent `Windows.Media.Ocr` worker, canvas seat-grid annotation, and SoM badges |
 | `jarvis_apps.py` | Start Menu/PWA cache, window management, browser tab control, chooser overlay emission, and HUD status callbacks |
 | `jarvis_media.py` | Media playback verification, WebView2 focus bridge helpers, volume/slider control, and fullscreen state verification |
 | `jarvis_monitors.py` | `CF_HDROP` cross-app file paste/WhatsApp self-chat sender, chat deletion, File Open dialog helpers, and `_MonitorManager` |
-| `jarvis_tools.py` | `run_tool()` dispatcher connecting desktop, browser, media, monitors, disk search/reader, file transform, OS controls, and screen recall |
+| `jarvis_tools.py` | `run_tool()` dispatcher connecting desktop, browser, media, monitors, disk search/reader, file transform, OS controls, Screen X-Ray, and screen recall |
 | `disk_assistant.py` | Async file indexer, Gemini semantic search + lexical/chooser ranking, non-opening file/ID reader, and Downloads organizer |
 | `file_transform.py` | Offline Pillow + Windows WinRT PDF size-budget compressor, format converter, page extractor, and transform deduplication cache |
-| `screen_recall.py` | 60-minute deduped Visual Time-Machine ring buffer, URL/privacy tracker, lazy OCR, and Gemini multimodal recall/reopen |
-| `system_controls.py` | Direct Windows controls (brightness, battery, CPU/RAM, Wi-Fi, Dark Mode, Lock PC, and PNG screenshot capture) |
+| `screen_recall.py` | 60-minute deduped Visual Time-Machine ring buffer, URL/privacy tracker, lazy OCR, and multimodal recall/reopen |
+| `screen_xray.py` | Live Screen X-Ray (`xray_screen`) for price/deal/repo web lookup via Groq (`browser_search` + vision) with automatic Gemini `google_search` fallback |
+| `llm_router.py` | Live `.env`-hot-reloaded router (`gemini` / `groq` / `auto`) for WhatsApp replies, extractors, visual monitors, screen recall, and disk images |
+| `system_controls.py` | Direct Windows controls (brightness, battery, CPU/RAM, Wi-Fi, Bluetooth, Dark Mode, Lock PC, and PNG screenshot capture) |
 | `jarvis_config.py` | Portable config/log paths (`%APPDATA%\Jarvis-Beta`), `.env` & `settings.json` persistence, startup CLI merging, and API key setup dialog |
 | `overlay.py` | Floating top-center mascot overlay UI, interactive pill/chooser cards, captions, and 4×-AA Mascot Menu & Settings panel |
 | `layered_window.py` | Win32 `UpdateLayeredWindow` and `SetLayeredWindowAttributes` helpers for transparent, non-activating (`WS_EX_NOACTIVATE`) windows |
@@ -111,6 +121,7 @@ Launch `Jarvis.pyw` / `Jarvis-Beta.exe` to use the graphical API key setup dialo
 ```env
 GEMINI_API_KEY=your_primary_gemini_api_key
 GEMINI_API_KEY_2=your_optional_backup_or_planner_key
+GROQ_API_KEY=your_optional_groq_api_key
 ```
 
 Optional environment variables (voice, FPS, spoken speed, startup toggles, accent theme, and custom Gemini Live instructions can also be configured inside the Mascot Menu **Settings** tab):
@@ -120,6 +131,9 @@ Optional environment variables (voice, FPS, spoken speed, startup toggles, accen
 - `GEMINI_EMBEDDING_MODEL` (default: `gemini-embedding-001`)
 - `GEMINI_LIVE_VOICE` (default: `Aoede`)
 - `DESKTOP_PLANNER_MODEL` (default: `gemini-3.5-flash`)
+- `GROQ_SEARCH_MODEL` / `GROQ_VISION_MODEL` / `GROQ_FAST_MODEL` / `GROQ_REASONING_EFFORT` (defaults: `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `llama-3.1-8b-instant`, `low`)
+- `SCREEN_XRAY_PROVIDER` (default: `auto` — `groq` | `gemini` | `auto`)
+- `LLM_HELPER_PROVIDER` (default: `gemini` — master switch for `WA_REPLY_PROVIDER`, `WA_EXTRACT_PROVIDER`, `VISUAL_MONITOR_PROVIDER`, `SCREEN_RECALL_PROVIDER`, and `DISK_IMAGE_PROVIDER`)
 - `JARVIS_RECALL_RETENTION_SECS` / `JARVIS_RECALL_MAX_RAM_MB` / `JARVIS_RECALL_MAX_ENTRIES` / `JARVIS_RECALL_POLL_SECS` (Visual Time-Machine limits; defaults: `3600`s, `18` MB, `240` frames, `2.5`s)
 
 ---
@@ -155,7 +169,7 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 ## Built-in Tools
 
-`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `execute_goal`, and `quit_jarvis`.
+`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `execute_goal`, and `quit_jarvis`.
 
 ---
 

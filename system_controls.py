@@ -378,15 +378,26 @@ def _read_netsh_wifi() -> dict:
     }
 
 
-def _winrt_wifi_radio(target_state: str | None = None) -> dict:
-    """Read or toggle Windows 11 Wi-Fi radio cleanly via WinRT Radio API (works without admin elevation)."""
+_RADIO_SPECS: dict[str, tuple[str, str, str]] = {
+    # action_key: (WinRT RadioKind enum name, human label, boolean status field)
+    "wifi": ("WiFi", "Wi-Fi", "wifi_on"),
+    "bluetooth": ("Bluetooth", "Bluetooth", "bluetooth_on"),
+}
+
+
+def _winrt_radio(radio_key: str, target_state: str | None = None) -> dict:
+    """Read or toggle a Windows 11 radio via WinRT Radio API without admin elevation."""
+    spec = _RADIO_SPECS.get(str(radio_key or "").strip().lower())
+    if not spec:
+        return {"ok": False, "error": f"Unsupported radio '{radio_key}'."}
+    kind_enum, label, _flag_key = spec
     action_ps = ""
     if target_state in ("on", "off"):
         enum_val = "On" if target_state == "on" else "Off"
         action_ps = (
             f"$acc = $awaitFn.MakeGenericMethod([Windows.Devices.Radios.RadioAccessStatus]).Invoke($null, @([Windows.Devices.Radios.Radio]::RequestAccessAsync()));"
             f"$acc.Wait();"
-            f"$setOp = $wifi.SetStateAsync([Windows.Devices.Radios.RadioState]::{enum_val});"
+            f"$setOp = $radio.SetStateAsync([Windows.Devices.Radios.RadioState]::{enum_val});"
             f"$setT = $awaitFn.MakeGenericMethod([Windows.Devices.Radios.RadioAccessStatus]).Invoke($null, @($setOp));"
             f"$setT.Wait();"
             f"Write-Output ('ACCESS=' + $setT.Result);"
@@ -401,11 +412,11 @@ def _winrt_wifi_radio(target_state: str | None = None) -> dict:
         "$op = [Windows.Devices.Radios.Radio]::GetRadiosAsync();"
         "$task = $awaitFn.MakeGenericMethod([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]).Invoke($null, @($op));"
         "$task.Wait();"
-        "$wifi = $task.Result | Where-Object { $_.Kind -eq [Windows.Devices.Radios.RadioKind]::WiFi } | Select-Object -First 1;"
-        "if (-not $wifi) { Write-Output 'NO_WIFI_RADIO'; exit 0 };"
-        "Write-Output ('BEFORE=' + $wifi.State);"
+        f"$radio = $task.Result | Where-Object {{ $_.Kind -eq [Windows.Devices.Radios.RadioKind]::{kind_enum} }} | Select-Object -First 1;"
+        "if (-not $radio) { Write-Output 'NO_RADIO'; exit 0 };"
+        "Write-Output ('BEFORE=' + $radio.State);"
         + action_ps
-        + "if ($wifi) { Write-Output ('AFTER=' + $wifi.State) }"
+        + "if ($radio) { Write-Output ('AFTER=' + $radio.State) }"
     )
     try:
         r = subprocess.run(
@@ -416,11 +427,11 @@ def _winrt_wifi_radio(target_state: str | None = None) -> dict:
             creationflags=_CREATE_NO_WINDOW,
         )
     except Exception as exc:
-        return {"ok": False, "error": f"Failed accessing Wi-Fi radio: {exc}"}
+        return {"ok": False, "error": f"Failed accessing {label} radio: {exc}"}
 
     out = (r.stdout or "").strip()
-    if "NO_WIFI_RADIO" in out:
-        return {"ok": False, "error": "No Wi-Fi radio device found on this PC."}
+    if "NO_RADIO" in out:
+        return {"ok": False, "error": f"No {label} radio device found on this PC."}
     before_m = re.search(r"BEFORE=(\w+)", out)
     after_m = re.search(r"AFTER=(\w+)", out)
     acc_m = re.search(r"ACCESS=(\w+)", out)
@@ -428,18 +439,27 @@ def _winrt_wifi_radio(target_state: str | None = None) -> dict:
     after_s = after_m.group(1) if after_m else before_s
     acc_s = acc_m.group(1) if acc_m else ""
     if acc_s and acc_s != "Allowed":
-        return {"ok": False, "error": f"Windows denied Wi-Fi radio change ({acc_s}).", "state": after_s.lower()}
+        return {"ok": False, "error": f"Windows denied {label} radio change ({acc_s}).", "state": after_s.lower()}
     if not before_s and not after_s:
         err_s = (r.stderr or "").strip()
-        return {"ok": False, "error": err_s or "Could not query Wi-Fi radio."}
+        return {"ok": False, "error": err_s or f"Could not query {label} radio."}
     return {"ok": True, "before": before_s.lower(), "state": after_s.lower(), "access": acc_s or "Allowed"}
 
 
-def control_wifi(mode: str = "get") -> dict:
-    """Get Wi-Fi status or turn Wi-Fi radio On / Off / Toggle without opening Windows Settings."""
+def _winrt_wifi_radio(target_state: str | None = None) -> dict:
+    """Read or toggle Windows 11 Wi-Fi radio cleanly via WinRT Radio API."""
+    return _winrt_radio("wifi", target_state=target_state)
+
+
+def _control_radio(radio_key: str, mode: str = "get") -> dict:
+    """Get radio status or turn a supported Windows radio (Wi-Fi / Bluetooth) On / Off / Toggle."""
+    spec = _RADIO_SPECS.get(str(radio_key or "").strip().lower())
+    if not spec:
+        return {"ok": False, "error": f"Unsupported radio '{radio_key}'."}
+    _kind_enum, label, flag_key = spec
     m = str(mode or "get").strip().lower()
     if m in ("get", "status", ""):
-        nw = _read_netsh_wifi()
+        nw = _read_netsh_wifi() if radio_key == "wifi" else {}
         if nw.get("ok") and nw.get("state") == "connected":
             return {
                 "ok": True,
@@ -450,16 +470,20 @@ def control_wifi(mode: str = "get") -> dict:
                 "signal": nw.get("signal", ""),
                 "summary": f"Wi-Fi is on and connected to '{nw.get('ssid')}' ({nw.get('signal')}).",
             }
-        radio = _winrt_wifi_radio(None)
+        radio = _winrt_radio(radio_key, None)
         if radio.get("ok"):
             is_on = radio.get("state") == "on"
-            return {
+            state_desc = ("on (disconnected)" if is_on else "off") if radio_key == "wifi" else ("on" if is_on else "off")
+            res = {
                 "ok": True,
-                "action": "wifi",
-                "wifi_on": is_on,
-                "connected": False,
-                "summary": f"Wi-Fi radio is {'on (disconnected)' if is_on else 'off'}.",
+                "action": radio_key,
+                flag_key: is_on,
+                "state": radio.get("state", "on" if is_on else "off"),
+                "summary": f"{label} radio is {state_desc}.",
             }
+            if radio_key == "wifi":
+                res["connected"] = False
+            return res
         return nw if nw.get("error") else radio
 
     if m in ("on", "enable", "enabled"):
@@ -467,25 +491,35 @@ def control_wifi(mode: str = "get") -> dict:
     elif m in ("off", "disable", "disabled"):
         want = "off"
     elif m in ("toggle", "switch"):
-        cur_r = _winrt_wifi_radio(None)
+        cur_r = _winrt_radio(radio_key, None)
         if not cur_r.get("ok"):
             return cur_r
         want = "off" if cur_r.get("state") == "on" else "on"
     else:
-        return {"ok": False, "error": f"Unsupported Wi-Fi mode '{mode}'. Use 'on', 'off', 'toggle', or 'get'."}
+        return {"ok": False, "error": f"Unsupported {label} mode '{mode}'. Use 'on', 'off', 'toggle', or 'get'."}
 
-    res = _winrt_wifi_radio(want)
+    res = _winrt_radio(radio_key, want)
     if not res.get("ok"):
         return res
     is_on = res.get("state") == "on"
     return {
         "ok": True,
-        "action": "wifi",
-        "wifi_on": is_on,
+        "action": radio_key,
+        flag_key: is_on,
         "previous_state": res.get("before", ""),
         "state": res.get("state", want),
-        "summary": f"Turned Wi-Fi {'on' if is_on else 'off'}.",
+        "summary": f"Turned {label} {'on' if is_on else 'off'}.",
     }
+
+
+def control_wifi(mode: str = "get") -> dict:
+    """Get Wi-Fi status or turn Wi-Fi radio On / Off / Toggle without opening Windows Settings."""
+    return _control_radio("wifi", mode=mode)
+
+
+def control_bluetooth(mode: str = "get") -> dict:
+    """Get Bluetooth status or turn Bluetooth radio On / Off / Toggle without opening Windows Settings."""
+    return _control_radio("bluetooth", mode=mode)
 
 
 def lock_pc() -> dict:
@@ -544,11 +578,12 @@ def save_screenshot(folder: str = "pictures", filename: str = "") -> dict:
 
 
 def get_system_status() -> dict:
-    """Return unified snapshot of battery, CPU, RAM, brightness, Wi-Fi, and Dark Mode without opening Settings."""
+    """Return unified snapshot of battery, CPU, RAM, brightness, Wi-Fi, Bluetooth, and Dark Mode without opening Settings."""
     bat = get_battery_status()
     cpu_ram = get_cpu_ram_status(sample_seconds=0.08)
     bright = control_brightness("get")
     wifi = control_wifi("get")
+    bt = control_bluetooth("get")
     theme = control_dark_mode("get")
 
     parts = []
@@ -560,6 +595,8 @@ def get_system_status() -> dict:
         parts.append(bright["summary"])
     if wifi.get("ok"):
         parts.append(wifi["summary"])
+    if bt.get("ok"):
+        parts.append(bt["summary"])
     if theme.get("ok"):
         parts.append(theme["summary"])
 
@@ -570,14 +607,63 @@ def get_system_status() -> dict:
         "cpu_ram": cpu_ram,
         "brightness": bright.get("brightness") if bright.get("ok") else None,
         "wifi": wifi,
+        "bluetooth": bt,
         "dark_mode": theme.get("dark_mode") if theme.get("ok") else None,
         "summary": " ".join(parts),
     }
 
 
+def _normalize_action_key(raw: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", str(raw or "").strip().lower()).strip("_")
+
+
+_ACTION_ALIASES: dict[str, str] = {
+    "get_status": "get_status",
+    "status": "get_status",
+    "system_status": "get_status",
+    "health": "get_status",
+    "battery": "battery",
+    "battery_status": "battery",
+    "power": "battery",
+    "cpu_ram": "cpu_ram",
+    "cpu": "cpu_ram",
+    "ram": "cpu_ram",
+    "memory": "cpu_ram",
+    "performance": "cpu_ram",
+    "cpu_ram_status": "cpu_ram",
+    "brightness": "brightness",
+    "screen_brightness": "brightness",
+    "display_brightness": "brightness",
+    "wifi": "wifi",
+    "wi_fi": "wifi",
+    "wlan": "wifi",
+    "bluetooth": "bluetooth",
+    "bt": "bluetooth",
+    "blue_tooth": "bluetooth",
+    "dark_mode": "dark_mode",
+    "theme": "dark_mode",
+    "light_mode": "dark_mode",
+    "dark": "dark_mode",
+    "light": "dark_mode",
+    "lock_pc": "lock_pc",
+    "lock": "lock_pc",
+    "lock_screen": "lock_pc",
+    "lock_workstation": "lock_pc",
+    "screenshot": "screenshot",
+    "save_screenshot": "screenshot",
+    "capture_screenshot": "screenshot",
+    "take_screenshot": "screenshot",
+}
+
+
+def canonical_system_action(raw: str) -> str:
+    """Resolve a raw or aliased system_control action name into its canonical action string."""
+    return _ACTION_ALIASES.get(_normalize_action_key(raw), "")
+
+
 def run_system_control(args: dict) -> dict:
     """Dispatch OS system control actions safely without launching Windows Settings UI."""
-    raw_act = re.sub(r"[^a-z0-9_]+", "_", str(args.get("action") or "").strip().lower()).strip("_")
+    raw_act = _normalize_action_key(args.get("action") or "")
     mode = str(args.get("mode") or "").strip().lower()
     raw_val = args.get("value")
     val_int: int | None = None
@@ -587,47 +673,13 @@ def run_system_control(args: dict) -> dict:
         except (TypeError, ValueError):
             return {"ok": False, "error": f"Invalid numeric value '{raw_val}'."}
 
-    act_map = {
-        "get_status": "get_status",
-        "status": "get_status",
-        "system_status": "get_status",
-        "health": "get_status",
-        "battery": "battery",
-        "battery_status": "battery",
-        "power": "battery",
-        "cpu_ram": "cpu_ram",
-        "cpu": "cpu_ram",
-        "ram": "cpu_ram",
-        "memory": "cpu_ram",
-        "performance": "cpu_ram",
-        "cpu_ram_status": "cpu_ram",
-        "brightness": "brightness",
-        "screen_brightness": "brightness",
-        "display_brightness": "brightness",
-        "wifi": "wifi",
-        "wi_fi": "wifi",
-        "wlan": "wifi",
-        "dark_mode": "dark_mode",
-        "theme": "dark_mode",
-        "light_mode": "dark_mode",
-        "dark": "dark_mode",
-        "light": "dark_mode",
-        "lock_pc": "lock_pc",
-        "lock": "lock_pc",
-        "lock_screen": "lock_pc",
-        "lock_workstation": "lock_pc",
-        "screenshot": "screenshot",
-        "save_screenshot": "screenshot",
-        "capture_screenshot": "screenshot",
-        "take_screenshot": "screenshot",
-    }
-    act = act_map.get(raw_act, "")
+    act = canonical_system_action(raw_act)
     if not act:
         return {
             "ok": False,
             "error": (
                 f"Unknown system_control action '{args.get('action')}'. "
-                "Use one of: 'brightness', 'battery', 'cpu_ram', 'get_status', 'wifi', 'dark_mode', 'lock_pc', 'screenshot'."
+                "Use one of: 'brightness', 'battery', 'cpu_ram', 'get_status', 'wifi', 'bluetooth', 'dark_mode', 'lock_pc', 'screenshot'."
             ),
         }
 
@@ -639,8 +691,8 @@ def run_system_control(args: dict) -> dict:
         return get_cpu_ram_status()
     if act == "get_status":
         return get_system_status()
-    if act == "wifi":
-        return control_wifi(mode=mode or "get")
+    if act in _RADIO_SPECS:
+        return _control_radio(act, mode=mode or "get")
     if act == "dark_mode":
         inferred_m = mode or ("on" if raw_act == "dark" else ("off" if raw_act in ("light", "light_mode") else "toggle"))
         return control_dark_mode(mode=inferred_m)
