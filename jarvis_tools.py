@@ -399,7 +399,7 @@ def _collect_smart_snip_uia_boxes() -> list[dict]:
                         continue
                     ct = _u.ControlTypeNames.get(el.CachedControlType, "").replace("Control", "")
                     nm = " ".join((el.CachedName or "").split())
-                    if not nm and ct != "Image":
+                    if not nm and ct not in ("Image", "Hyperlink", "Group", "Custom"):
                         continue
                     box_t = (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
                     key = (ct, box_t[0] // 4, box_t[1] // 4, box_t[2] // 4, box_t[3] // 4)
@@ -551,6 +551,22 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         dest_contact = str(args.get("contact") or "").strip()
         if not dest_app and dest_contact:
             dest_app = "whatsapp"
+        want_open = bool(args.get("open", False)) and not dest_app
+        if want_open and snipped_path:
+            op_snip = disk_assistant.open_file_on_disk(snipped_path)
+            merged_op = dict(snip_res)
+            if isinstance(op_snip, dict):
+                merged_op["opened"] = bool(op_snip.get("ok"))
+                merged_op["open_result"] = op_snip
+                if not op_snip.get("ok"):
+                    merged_op["ok"] = False
+                    merged_op["error"] = op_snip.get("error", f"Could not open cropped image '{snipped_path}'.")
+                else:
+                    merged_op["next_step"] = (
+                        f"Cropped image saved to '{snipped_path}' and opened cleanly on screen. "
+                        "Confirm briefly in 2-5 words; do NOT call open_app or click_ui_element again."
+                    )
+            return merged_op, snip_img
         if dest_app:
             d_low = dest_app.lower()
             send_flag = bool(args.get("send", True))
@@ -588,6 +604,11 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                     merged["error"] = send_res.get("error", "Could not send snipped image.")
                     merged["snipped_path"] = snipped_path
             return merged, (send_img or snip_img)
+        if snipped_path and isinstance(snip_res, dict):
+            snip_res["next_step"] = (
+                f"Saved cropped image to exact path: {snipped_path}. "
+                f"If asked to open or view it, call open_app({{'name': {snipped_path!r}}}) verbatim — NEVER invent or modify the filename."
+            )
         return snip_res, snip_img
     if name == "transform_and_send_file":
         fq_t = str(args.get("file_query") or "").strip()
@@ -3446,6 +3467,22 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 if op_direct.get("ok"):
                     dismiss_file_chooser(chosen_path=unquoted_f)
                 return op_direct, None
+            if re.match(r"^[a-z]:[\\/]", unquoted_f, re.I):
+                last_info = _LAST_SCREENSHOT_PATH
+                hint_rec = ""
+                if (
+                    last_info is not None
+                    and last_info[0]
+                    and os.path.isfile(last_info[0])
+                    and (time.time() - last_info[1]) <= 25.0
+                    and os.path.normcase(os.path.dirname(last_info[0])) == os.path.normcase(os.path.dirname(unquoted_f))
+                ):
+                    hint_rec = f" Latest saved image in that folder is {last_info[0]!r}."
+                return {
+                    "ok": False,
+                    "file_not_found": True,
+                    "error": f"File path '{unquoted_f}' does not exist.{hint_rec} Never guess filenames or open the wrong video/app.",
+                }, None
             best_f, amb_f = disk_assistant.find_best_file(query=unquoted_f)
             if best_f is not None:
                 op_r = disk_assistant.open_file_on_disk(best_f["path"])

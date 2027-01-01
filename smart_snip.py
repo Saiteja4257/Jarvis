@@ -460,13 +460,14 @@ def _tighten_edge_margin(
     *,
     min_frac: float = 0.22,
     max_trim: int = 12,
+    diff_thr: int = 16,
 ) -> tuple[int, int, int, int]:
     """Trim outer rows/columns that are mostly background halo while keeping rounded corners intact."""
     x1, y1, x2, y2 = box
     if (x2 - x1) < 56 or (y2 - y1) < 48:
         return box
     sub = arr[y1:y2, x1:x2]
-    fg = np.abs(sub.astype(np.int16) - bg_rgb).max(axis=2) >= 16
+    fg = np.abs(sub.astype(np.int16) - bg_rgb).max(axis=2) >= max(8, int(diff_thr))
     row_d = fg.mean(axis=1)
     col_d = fg.mean(axis=0)
     ty1 = 0
@@ -491,12 +492,17 @@ def _find_dense_visuals(
     *,
     max_w: int,
     max_h: int,
+    bg_diff_thr: int = 16,
+    edge_thr: int = 24,
+    min_w: int = 60,
+    min_h: int = 42,
+    min_fill: float = 0.46,
 ) -> list[tuple[int, int, int, int, float]]:
     """Find dense rectangular visual components (thumbnails, charts, photos) via connected-component BFS."""
     rx1, ry1, rx2, ry2 = region
     sub = arr[ry1:ry2, rx1:rx2]
     h, w, _ = sub.shape
-    if h < 48 or w < 64:
+    if h < min_h or w < min_w:
         return []
     b = 2 if (h * w) <= 750_000 else 4
     ds = sub[::b, ::b].astype(np.int16)
@@ -505,7 +511,7 @@ def _find_dense_visuals(
         return []
     gx = np.abs(np.diff(ds, axis=1, prepend=ds[:, :1])).max(axis=2)
     gy = np.abs(np.diff(ds, axis=0, prepend=ds[:1, :])).max(axis=2)
-    fg = (np.abs(ds - bg_rgb).max(axis=2) >= 16) | ((gx + gy) >= 24)
+    fg = (np.abs(ds - bg_rgb).max(axis=2) >= int(bg_diff_thr)) | ((gx + gy) >= int(edge_thr))
     visited = np.zeros((dh, dw), dtype=bool)
     ys, xs = np.where(fg)
     out: list[tuple[int, int, int, int, float]] = []
@@ -538,13 +544,15 @@ def _find_dense_visuals(
         bx2 = min(rx2, rx1 + (mx2 + 1) * b)
         by2 = min(ry2, ry1 + (my2 + 1) * b)
         bw, bh = bx2 - bx1, by2 - by1
-        if bw < 60 or bh < 42 or bw > max_w or bh > max_h:
+        if bw < min_w or bh < min_h or bw > max_w or bh > max_h:
             continue
         fill = cnt / max(1, (mx2 - mx1 + 1) * (my2 - my1 + 1))
         ratio = bw / max(1.0, float(bh))
-        if fill < 0.46 or not (0.38 <= ratio <= 3.2):
+        if fill < min_fill or not (0.38 <= ratio <= 3.2):
             continue
-        tx1, ty1, tx2, ty2 = _tighten_edge_margin(arr, bg_rgb, (bx1, by1, bx2, by2))
+        tx1, ty1, tx2, ty2 = _tighten_edge_margin(
+            arr, bg_rgb, (bx1, by1, bx2, by2), diff_thr=max(9, bg_diff_thr - 2)
+        )
         out.append((tx1, ty1, tx2, ty2, fill))
     return out
 
@@ -599,7 +607,9 @@ def _match_target_anchors(
             continue
         ctype = str(item.get("type") or "")
         nm = str(item.get("name") or "").strip()
-        if ctype == "Image" and 52 <= ew <= int(bw * 0.85) and 40 <= eh <= int(bh * 0.85) and 0.38 <= (ew / max(1.0, eh)) <= 3.2:
+        is_vis_img = ctype == "Image" and 52 <= ew <= int(bw * 0.92) and 40 <= eh <= int(bh * 0.90)
+        is_vis_wrap = ctype in ("Hyperlink", "Group", "Custom") and ew >= 108 and eh >= 64 and ew <= int(bw * 0.88) and eh <= int(bh * 0.85)
+        if (is_vis_img or is_vis_wrap) and 0.38 <= (ew / max(1.0, eh)) <= 3.2:
             kv = (x1 // 4, y1 // 4, x2 // 4, y2 // 4)
             if kv not in seen_v:
                 seen_v.add(kv)
@@ -658,12 +668,56 @@ def _match_target_anchors(
     return [a for _, a in anchors[:10]], uia_visuals
 
 
+def _wants_small_icon(target: str) -> bool:
+    return bool(re.search(r"\b(?:avatar|profile\s*(?:pic|photo|image)|dp|icon|logo|badge)\b", str(target or "").lower()))
+
+
+def _orient_box_for_anchors(
+    raw_box: Any,
+    sw: int,
+    sh: int,
+    anchors: list[dict],
+) -> tuple[int, int, int, int] | None:
+    """Resolve [x1,y1,x2,y2] (or swapped [ymin,xmin,ymax,xmax] if only that aligns with anchors), or None if stale."""
+    b_xy = _resolve_norm_box(raw_box, sw, sh)
+    if b_xy is None or not isinstance(raw_box, (list, tuple)) or len(raw_box) != 4:
+        return b_xy
+    if not anchors:
+        return b_xy
+    b_yx = _resolve_norm_box([raw_box[1], raw_box[0], raw_box[3], raw_box[2]], sw, sh)
+
+    def _anchor_dist(bx: tuple[int, int, int, int] | None) -> float:
+        if bx is None:
+            return 1e9
+        best = 1e9
+        for a in anchors[:4]:
+            ax1, ay1, ax2, ay2 = a["box"]
+            dx = max(0, ax1 - bx[2], bx[0] - ax2)
+            dy = max(0, ay1 - bx[3], bx[1] - ay2)
+            d = float(dx + dy)
+            if d < best:
+                best = d
+        return best
+
+    d_xy = _anchor_dist(b_xy)
+    d_yx = _anchor_dist(b_yx)
+    if d_yx <= 260 and d_yx + 120 < d_xy:
+        return b_yx
+    if d_xy <= 340:
+        return b_xy
+    if d_yx <= 340:
+        return b_yx
+    return None
+
+
 def _pick_thumbnail_for_anchor(
     arr: np.ndarray,
     bounds: tuple[int, int, int, int],
     anchor: dict,
     uia_visuals: list[dict],
     box_hint: tuple[int, int, int, int] | None = None,
+    *,
+    require_hero: bool = False,
 ) -> tuple[tuple[int, int, int, int] | None, np.ndarray]:
     """Find the best thumbnail/image box paired with an anchor rect via visual components and UIA images."""
     bx1, by1, bx2, by2 = bounds
@@ -671,10 +725,10 @@ def _pick_thumbnail_for_anchor(
     ax1, ay1, ax2, ay2 = anchor["box"]
     ax_mid, ay_mid = (ax1 + ax2) // 2, (ay1 + ay2) // 2
 
-    rx1 = max(bx1, ax1 - max(640, int(bw_tot * 0.55)))
-    rx2 = min(bx2, ax2 + max(380, int(bw_tot * 0.35)))
-    ry1 = max(by1, ay1 - max(360, int(bh_tot * 0.50)))
-    ry2 = min(by2, ay2 + max(320, int(bh_tot * 0.45)))
+    rx1 = max(bx1, ax1 - max(640, int(bw_tot * 0.58)))
+    rx2 = min(bx2, ax2 + max(380, int(bw_tot * 0.40)))
+    ry1 = max(by1, ay1 - max(420, int(bh_tot * 0.65)))
+    ry2 = min(by2, ay2 + max(340, int(bh_tot * 0.50)))
     if box_hint is not None:
         rx1 = min(rx1, max(bx1, box_hint[0] - 40))
         ry1 = min(ry1, max(by1, box_hint[1] - 40))
@@ -683,51 +737,90 @@ def _pick_thumbnail_for_anchor(
 
     sub = arr[ry1:ry2, rx1:rx2]
     bg_rgb = _estimate_local_bg(sub)
-    max_cw = int(bw_tot * (0.85 if box_hint is not None else 0.72))
-    max_ch = int(bh_tot * (0.85 if box_hint is not None else 0.75))
+    max_cw = int(bw_tot * (0.92 if box_hint is not None else 0.90))
+    max_ch = int(bh_tot * (0.90 if box_hint is not None else 0.85))
     comps = _find_dense_visuals(arr, (rx1, ry1, rx2, ry2), bg_rgb, max_w=max_cw, max_h=max_ch)
 
-    scored: list[tuple[tuple[int, int, float], tuple[int, int, int, int]]] = []
+    def _is_hero(cw: int, ch: int) -> bool:
+        return cw >= 104 and ch >= 60 and (cw * ch) >= 7500
 
-    def _score_cand(rc: tuple[int, int, int, int], source_pen: int = 0) -> None:
-        cx1, cy1, cx2, cy2 = rc
-        cw, ch = cx2 - cx1, cy2 - cy1
-        cx_mid, cy_mid = (cx1 + cx2) // 2, (cy1 + cy2) // 2
-        hint_pen = 0 if (box_hint is None or _box_iou(rc, box_hint) >= 0.25) else 1
-        # 1. Anchor is directly inside thumbnail/image (e.g. text baked inside thumbnail or matched <img> alt)
-        if cx1 <= ax_mid <= cx2 and cy1 <= ay_mid <= cy2:
-            if not (anchor.get("type") not in ("Image", "OCR") and cw > (ax2 - ax1) * 1.4 and ch > (ay2 - ay1) * 1.4 and cw > int(bw_tot * 0.48)):
-                scored.append(((hint_pen, 0 + source_pen, float(abs(cy_mid - ay_mid))), rc))
+    def _collect_scored(cand_comps: list[tuple[int, int, int, int, float]], allow_small: bool) -> list[tuple[tuple[int, int, int, float], tuple[int, int, int, int]]]:
+        out_sc: list[tuple[tuple[int, int, int, float], tuple[int, int, int, int]]] = []
+
+        def _score_cand(rc: tuple[int, int, int, int], source_pen: int = 0) -> None:
+            cx1, cy1, cx2, cy2 = rc
+            cw, ch = cx2 - cx1, cy2 - cy1
+            hero = _is_hero(cw, ch)
+            if not allow_small and not hero:
                 return
-        # 2. Horizontal card layout: thumbnail left (preferred) or right on same row band
-        if cy1 - 24 <= ay_mid <= cy2 + 24:
-            if cx2 <= ax1 + 18 and (ax1 - cx2) <= 340:
-                scored.append(((hint_pen, 1 + source_pen, float(abs(cy_mid - ay_mid)) + max(0, ax1 - cx2) * 0.5), rc))
+            size_tier = 0 if hero else 1
+            cx_mid, cy_mid = (cx1 + cx2) // 2, (cy1 + cy2) // 2
+            hint_pen = 0 if (box_hint is None or _box_iou(rc, box_hint) >= 0.25) else 1
+            horiz_ov = max(0, min(cx2, ax2) - max(cx1, ax1))
+            same_col_band = horiz_ov > 0 or (cx1 - 44 <= ax_mid <= cx2 + 44)
+            # 1. Anchor inside thumbnail/image (e.g. text overlaid on thumbnail or matched <img> alt)
+            if cx1 <= ax_mid <= cx2 and cy1 <= ay_mid <= cy2:
+                if not (anchor.get("type") not in ("Image", "OCR") and cw > (ax2 - ax1) * 1.4 and ch > (ay2 - ay1) * 1.4 and cw > int(bw_tot * 0.48)):
+                    out_sc.append(((size_tier, hint_pen, 0 + source_pen, float(abs(cy_mid - ay_mid))), rc))
+                    return
+            # 2. Horizontal row card: adjacent left visual (tight gap, not across neighbor columns)
+            if cy1 - 24 <= ay_mid <= cy2 + 24:
+                if cx2 <= ax1 + 18 and (ax1 - cx2) <= 185:
+                    out_sc.append(((size_tier, hint_pen, 1 + source_pen, float(abs(cy_mid - ay_mid)) + max(0, ax1 - cx2) * 0.6), rc))
+                    return
+            # 3. Vertical grid card: hero visual directly above title
+            if same_col_band:
+                if cy2 <= ay1 + 24 and (ay1 - cy2) <= 240:
+                    out_sc.append(((size_tier, hint_pen, 1 + source_pen, float(max(0, ay1 - cy2)) + abs(cx_mid - ax_mid) * 0.25), rc))
+                    return
+            # 4. Secondary layouts: adjacent right or directly below
+            if cy1 - 24 <= ay_mid <= cy2 + 24 and cx1 >= ax2 - 18 and (cx1 - ax2) <= 185:
+                out_sc.append(((size_tier, hint_pen, 2 + source_pen, float(abs(cy_mid - ay_mid)) + max(0, cx1 - ax2) * 0.6), rc))
                 return
-            if cx1 >= ax2 - 18 and (cx1 - ax2) <= 340:
-                scored.append(((hint_pen, 2 + source_pen, float(abs(cy_mid - ay_mid)) + max(0, cx1 - ax2) * 0.5), rc))
-                return
-        # 3. Vertical grid layout: thumbnail directly above (preferred) or below title
-        if cx1 - 80 <= ax_mid <= cx2 + 80:
-            if cy2 <= ay1 + 24 and (ay1 - cy2) <= 260:
-                scored.append(((hint_pen, 3 + source_pen, float(max(0, ay1 - cy2)) + abs(cx_mid - ax_mid) * 0.4), rc))
-                return
-            if cy1 >= ay2 - 24 and (cy1 - ay2) <= 240:
-                scored.append(((hint_pen, 4 + source_pen, float(max(0, cy1 - ay2)) + abs(cx_mid - ax_mid) * 0.4), rc))
+            if same_col_band and cy1 >= ay2 - 24 and (cy1 - ay2) <= 220:
+                out_sc.append(((size_tier, hint_pen, 2 + source_pen, float(max(0, cy1 - ay2)) + abs(cx_mid - ax_mid) * 0.25), rc))
                 return
 
-    for c_x1, c_y1, c_x2, c_y2, _fl in comps:
-        _score_cand((c_x1, c_y1, c_x2, c_y2), source_pen=0)
+        for c_x1, c_y1, c_x2, c_y2, _fl in cand_comps:
+            _score_cand((c_x1, c_y1, c_x2, c_y2), source_pen=0)
 
-    for uv in uia_visuals:
-        ux1, uy1, ux2, uy2 = uv["box"]
-        # Snap UIA image tightly if a dense component overlaps cleanly
-        for c_x1, c_y1, c_x2, c_y2, _fl in comps:
-            if _box_iou((ux1, uy1, ux2, uy2), (c_x1, c_y1, c_x2, c_y2)) >= 0.55:
-                _score_cand((c_x1, c_y1, c_x2, c_y2), source_pen=0)
-                break
-        else:
-            _score_cand((ux1, uy1, ux2, uy2), source_pen=1)
+        for uv in uia_visuals:
+            ux1, uy1, ux2, uy2 = uv["box"]
+            u_pen = 1 if uv.get("type") == "Image" else 2
+            for c_x1, c_y1, c_x2, c_y2, _fl in cand_comps:
+                if _box_iou((ux1, uy1, ux2, uy2), (c_x1, c_y1, c_x2, c_y2)) >= 0.55:
+                    _score_cand((c_x1, c_y1, c_x2, c_y2), source_pen=0)
+                    break
+            else:
+                _score_cand((ux1, uy1, ux2, uy2), source_pen=u_pen)
+
+        return out_sc
+
+    allow_small = not require_hero
+    scored = _collect_scored(comps, allow_small=False)
+    if not scored:
+        # Soft-contrast pass clipped cleanly above/left of anchor text so pure black/white posters detach cleanly without text bleed.
+        soft_comps: list[tuple[int, int, int, int, float]] = []
+        if ay1 - ry1 >= 60:
+            soft_comps.extend(
+                _find_dense_visuals(
+                    arr, (rx1, ry1, rx2, min(ry2, ay1 + 6)), bg_rgb,
+                    max_w=max_cw, max_h=max_ch, bg_diff_thr=10, edge_thr=20, min_w=104, min_h=60, min_fill=0.44,
+                )
+            )
+        if ax1 - rx1 >= 104:
+            ly1 = max(ry1, ay1 - 160)
+            ly2 = min(ry2, ay2 + 160)
+            soft_comps.extend(
+                _find_dense_visuals(
+                    arr, (rx1, ly1, min(rx2, ax1 + 6), ly2), bg_rgb,
+                    max_w=max_cw, max_h=max_ch, bg_diff_thr=10, edge_thr=20, min_w=104, min_h=60, min_fill=0.44,
+                )
+            )
+        if soft_comps:
+            scored = _collect_scored(soft_comps, allow_small=False)
+    if not scored and allow_small:
+        scored = _collect_scored(comps, allow_small=True)
 
     if not scored:
         return None, bg_rgb
@@ -743,12 +836,16 @@ def _detect_target_region(
     mode: str = "auto",
     uia_boxes: list[dict] | None = None,
     ocr_lines: list[dict] | None = None,
+    raw_box: Any = None,
     box_hint: tuple[int, int, int, int] | None = None,
 ) -> tuple[tuple[int, int, int, int] | None, str]:
     """Resolve crop box for a named target or normalized box hint."""
+    sw_arr, sh_arr = arr.shape[1], arr.shape[0]
     core_q = _strip_target_fluff(target)
     if core_q:
         anchors, uia_visuals = _match_target_anchors(core_q, uia_boxes, ocr_lines, bounds)
+        if raw_box is not None:
+            box_hint = _orient_box_for_anchors(raw_box, sw_arr, sh_arr, anchors)
         if box_hint is not None and anchors:
             anchors.sort(
                 key=lambda a: (
@@ -759,18 +856,25 @@ def _detect_target_region(
                     int(a.get("tier", 9)),
                 )
             )
+        req_hero_only = (mode == "thumbnail") and not _wants_small_icon(target)
         if mode == "thumbnail":
             for anc in anchors:
                 if anc.get("type") == "Image":
-                    return anc["box"], "thumbnail"
-                t_box, _ = _pick_thumbnail_for_anchor(arr, bounds, anc, uia_visuals, box_hint=box_hint)
+                    aw, ah = anc["box"][2] - anc["box"][0], anc["box"][3] - anc["box"][1]
+                    if not req_hero_only or (aw >= 104 and ah >= 60):
+                        return anc["box"], "thumbnail"
+                t_box, _ = _pick_thumbnail_for_anchor(
+                    arr, bounds, anc, uia_visuals, box_hint=box_hint, require_hero=req_hero_only
+                )
                 if t_box is not None:
                     return t_box, "thumbnail"
         elif mode in ("card", "auto", "popup") and anchors:
             bw_tot = max(1, bounds[2] - bounds[0])
             bh_tot = max(1, bounds[3] - bounds[1])
             for anc in anchors:
-                t_box, bg_card = _pick_thumbnail_for_anchor(arr, bounds, anc, uia_visuals, box_hint=box_hint)
+                t_box, bg_card = _pick_thumbnail_for_anchor(
+                    arr, bounds, anc, uia_visuals, box_hint=box_hint, require_hero=not _wants_small_icon(target)
+                )
                 if t_box is not None:
                     ax1, ay1, ax2, ay2 = anc["box"]
                     ux1 = max(bounds[0], min(t_box[0], ax1) - 4)
@@ -824,6 +928,21 @@ def _detect_target_region(
             if iou > best_iou:
                 best_iou = iou
                 best_snap = (cx1, cy1, cx2, cy2)
+        if best_snap is None or best_iou < 0.45:
+            soft_box_comps = _find_dense_visuals(
+                arr,
+                (pad_x1, pad_y1, pad_x2, pad_y2),
+                bg_rgb,
+                max_w=min(arr.shape[1], (hx2 - hx1) + 56),
+                max_h=min(arr.shape[0], (hy2 - hy1) + 56),
+                bg_diff_thr=10,
+                edge_thr=20,
+            )
+            for cx1, cy1, cx2, cy2, _fl in soft_box_comps:
+                iou = _box_iou((cx1, cy1, cx2, cy2), box_hint)
+                if iou > best_iou:
+                    best_iou = iou
+                    best_snap = (cx1, cy1, cx2, cy2)
         if best_snap is not None and best_iou >= 0.45:
             return best_snap, "box_snapped"
         tx1, ty1, tx2, ty2 = _tighten_edge_margin(arr, bg_rgb, box_hint, min_frac=0.14, max_trim=18)
@@ -901,6 +1020,7 @@ def snip_region(
             mode=("thumbnail" if req_mode == "thumbnail" else req_mode),
             uia_boxes=uia_boxes,
             ocr_lines=ocr_lines,
+            raw_box=box,
             box_hint=box_hint,
         )
         if t_crop is not None:
