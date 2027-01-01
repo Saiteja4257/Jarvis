@@ -628,18 +628,33 @@ _NON_ITEM_CHROME_TARGETS = {
 def _inspect_player_play_pause(scope: str = "active", allow_hover: bool = True) -> tuple[dict | None, dict | None]:
     """Return (pause_btn, play_btn) from one compact UIA scan, hovering video controls once if hidden."""
     pause_exact = ("pause", "pause video", "pause reel", "pause playback", "pause movie", "pause keyboard shortcut k")
-    play_exact = ("play", "play video", "play reel", "resume video", "resume playback", "play movie", "unpause", "play keyboard shortcut k")
+    play_exact = ("play", "play video", "play reel", "resume", "resume video", "resume playback", "play movie", "unpause", "play keyboard shortcut k")
+    prefer_bottom = _is_spotify_window(_active_window_title()) if scope == "active" else False
+
+    def _pick_pp(items: list[dict], exacts: tuple[str, ...], sw_v: int, sh_v: int) -> dict | None:
+        if not items:
+            return None
+        return min(
+            items,
+            key=lambda c: (
+                0 if (8 <= c["cx"] <= sw_v - 8 and 24 <= c["cy"] <= sh_v - 8) else 1,
+                0 if (prefer_bottom and c["cy"] >= int(sh_v * 0.78)) else 1,
+                0 if c["name"].strip().lower() in exacts else 1,
+                c["cy"],
+                c["cx"],
+            ),
+        )
 
     def _scan(include_hover: bool = False) -> tuple[dict | None, dict | None]:
         pause_cands: list[dict] = []
         play_cands: list[dict] = []
+        sw_p, sh_p = pyautogui.size()
         try:
             with auto.UIAutomationInitializerInThread():
                 root = _uia_root(scope)
                 if root and root.Exists(0, 0):
                     doc = _browser_document_root(root) if scope == "active" else None
                     sr = doc if doc is not None else root
-                    sw_p, sh_p = pyautogui.size()
                     raw_pp = getattr(sr, "Element", None)
                     if raw_pp is not None and hasattr(raw_pp, "FindAllBuildCache"):
                         try:
@@ -685,19 +700,7 @@ def _inspect_player_play_pause(scope: str = "active", allow_hover: bool = True) 
                                 elif ln_pp in play_exact or ln_pp.startswith(("play (", "play\xa0(")):
                                     fp_play.append(item_pp)
                             if fp_pause or fp_play:
-                                def _pick_fp(items_fp: list[dict], ex_fp: tuple[str, ...]) -> dict | None:
-                                    if not items_fp:
-                                        return None
-                                    return min(
-                                        items_fp,
-                                        key=lambda c: (
-                                            0 if (8 <= c["cx"] <= sw_p - 8 and 24 <= c["cy"] <= sh_p - 8) else 1,
-                                            0 if c["name"].strip().lower() in ex_fp else 1,
-                                            c["cy"],
-                                            c["cx"],
-                                        ),
-                                    )
-                                return _pick_fp(fp_pause, pause_exact), _pick_fp(fp_play, play_exact)
+                                return _pick_pp(fp_pause, pause_exact, sw_p, sh_p), _pick_pp(fp_play, play_exact, sw_p, sh_p)
                         except Exception:
                             pass
                     pool = _uia_find_all_cached(
@@ -718,20 +721,8 @@ def _inspect_player_play_pause(scope: str = "active", allow_hover: bool = True) 
                             pause_cands.append({"name": cname, "type": ctype.replace("Control", ""), "cx": cx, "cy": cy})
                         elif ln in play_exact or ln.startswith(("play (", "play\xa0(")):
                             play_cands.append({"name": cname, "type": ctype.replace("Control", ""), "cx": cx, "cy": cy})
-                    def _pick_best_pp(items: list[dict], exacts: tuple[str, ...]) -> dict | None:
-                        if not items:
-                            return None
-                        return min(
-                            items,
-                            key=lambda c: (
-                                0 if (8 <= c["cx"] <= sw_p - 8 and 24 <= c["cy"] <= sh_p - 8) else 1,
-                                0 if c["name"].strip().lower() in exacts else 1,
-                                c["cy"],
-                                c["cx"],
-                            ),
-                        )
-                    p_best = _pick_best_pp(pause_cands, pause_exact)
-                    r_best = _pick_best_pp(play_cands, play_exact)
+                    p_best = _pick_pp(pause_cands, pause_exact, sw_p, sh_p)
+                    r_best = _pick_pp(play_cands, play_exact, sw_p, sh_p)
                     if p_best is not None or r_best is not None:
                         return p_best, r_best
         except Exception:
@@ -742,13 +733,11 @@ def _inspect_player_play_pause(scope: str = "active", allow_hover: bool = True) 
             pref_types=("Button", "MenuItem", "ToggleButton"),
             allow_hover=include_hover,
         )
-        pause_hit = next(
-            (c for c in pause_hits if c["type"] in ("Button", "MenuItem", "ToggleButton") and c["name"].strip().lower() != "play/pause"),
-            None,
-        )
+        pause_filtered = [c for c in pause_hits if c["type"] in ("Button", "MenuItem", "ToggleButton") and c["name"].strip().lower() != "play/pause"]
+        pause_hit = _pick_pp(pause_filtered, pause_exact, sw_p, sh_p)
         play_hits = [
             c for c in _find_any_ui_elements(
-                ("play", "play video", "play reel", "resume video", "resume playback", "unpause"),
+                ("play", "play video", "play reel", "resume", "resume video", "resume playback", "unpause"),
                 scope=scope,
                 pref_types=("Button", "MenuItem", "ToggleButton"),
                 allow_hover=include_hover,
@@ -759,7 +748,7 @@ def _inspect_player_play_pause(scope: str = "active", allow_hover: bool = True) 
                 or c["name"].strip().lower().startswith(("play (", "play\xa0("))
             )
         ]
-        play_hit = play_hits[0] if play_hits else None
+        play_hit = _pick_pp(play_hits, play_exact, sw_p, sh_p)
         return pause_hit, play_hit
 
     p_hit, r_hit = _scan(include_hover=False)
@@ -1496,11 +1485,18 @@ def _spotify_eval_playback_state(
     if saw_bottom_pause:
         if now_playing_text:
             title_q = re.sub(r"^(?:play|pause)\s+", "", " ".join(str(clicked_name or "").replace("\xa0", " ").lower().split())).strip()
-            core_q = re.split(r"\s*[\(\[]|\s+-\s+", title_q, maxsplit=1)[0].strip()
+            core_q = re.split(r"\s*[\(\[]|\s+-\s+|\s+·\s+", title_q, maxsplit=1)[0].strip()
             target_norm = _spotify_norm_title(core_q or title_q)
             np_norm = _spotify_norm_title(now_playing_text)
             if len(target_norm) >= 3 and target_norm not in np_norm:
-                return False
+                q_words = [
+                    _spotify_norm_title(w)
+                    for w in re.findall(r"[a-z0-9\u0c00-\u0c7f]+", core_q or title_q)
+                    if len(w) >= 3 and w not in ("song", "track", "single", "from", "feat", "with", "the", "and")
+                ]
+                q_words = [w for w in q_words if len(w) >= 3]
+                if not q_words or not any(w in np_norm for w in q_words[:2]):
+                    return False
 
         return True
     if saw_same_play_at_click:
@@ -1532,6 +1528,13 @@ def _should_autoplay_spotify_search(user_text: str, query_text: str, matching_bt
     return True
 
 
+_GENERIC_PLAY_REFERENTS = frozenset({
+    "it", "this", "that", "one", "first", "second", "third", "last",
+    "resume", "next", "previous", "back", "music", "song", "track", "audio",
+    "current", "existing", "same", "paused", "playing",
+})
+
+
 def _extract_requested_song_query(user_text: str) -> str:
     """Extract requested song/track title from a 'play <track>' command, or '' if generic resume/pause/nav."""
     low = " ".join(str(user_text or "").strip().lower().split())
@@ -1543,9 +1546,11 @@ def _extract_requested_song_query(user_text: str) -> str:
     )
     if not m:
         return ""
-    cand = re.sub(r"\s+(?:song|track)\b$", "", m.group(1).strip(" ,.!?\"'")).strip()
+    cand = re.sub(r"\s+(?:again|now|please)\b$", "", m.group(1).strip(" ,.!?\"'")).strip()
+    cand = re.sub(r"\s+(?:song|track|music|audio)\b$", "", cand).strip()
     cand = re.sub(r"^(?:the|a)\s+", "", cand).strip()
-    if not cand or cand in ("it", "this", "that", "one", "first", "resume", "next", "previous", "back", "music", "song"):
+    toks = re.findall(r"[a-z0-9\u0c00-\u0c7f]+", cand)
+    if not cand or cand in _GENERIC_PLAY_REFERENTS or (toks and all(tk in _GENERIC_PLAY_REFERENTS for tk in toks)):
         return ""
     return cand
 
@@ -1650,7 +1655,8 @@ def _lookup_spotify_exact_button(target: str, win_title: str, scope: str = "acti
         return None
     now_sp = time.monotonic()
     win_norm = str(win_title or "").strip().lower()
-    cached = _SPOTIFY_PLAY_CACHE.get(t_key)
+    fresh_after_search = bool(_LAST_SEARCH_TYPED_TS and (now_sp - _LAST_SEARCH_TYPED_TS) < 3.0)
+    cached = None if fresh_after_search else _SPOTIFY_PLAY_CACHE.get(t_key)
     if cached is not None:
         c_ts, c_win, c_item = cached
         same_win = str(c_win or "").strip().lower() == win_norm

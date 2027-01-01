@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from PIL import Image
+    import audio_mixer
     import ctypes
     import disk_assistant
     import file_transform
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
     import re
     import screen_recall
     import screen_xray
+    import smart_snip
     import subprocess
     import system_controls
     import time
@@ -80,6 +82,7 @@ if TYPE_CHECKING:
         _clear_focused_input_if_needed,
         _clear_wv2_focus,
         _ensure_input_control_focused,
+        _extract_requested_song_query,
         _finalize_media_toggle_result,
         _find_active_mute_button,
         _find_muted_speaker_button,
@@ -146,6 +149,7 @@ if TYPE_CHECKING:
         _collect_ui_elements,
         _detect_blocking_overlay_buttons,
         _detect_canvas_seat_map_ready,
+        _ensure_ocr_worker,
         _extract_canvas_seat_rows,
         _find_any_ui_elements,
         _find_colocated_ui_pair,
@@ -345,6 +349,92 @@ def _extract_ocr_text_lines(pil_im, *, timeout: float = 1.8) -> list[str]:
         return []
 
 
+def _collect_smart_snip_uia_boxes() -> list[dict]:
+    """Collect visible UIA element bounding boxes in the active window/document for target snipping."""
+    out: list[dict] = []
+    seen: set[tuple[str, int, int, int, int]] = set()
+    try:
+        with auto.UIAutomationInitializerInThread():
+            import uiautomation.uiautomation as _u
+
+            root = _uia_root("active")
+            if not root or not root.Exists(0, 0):
+                return out
+            doc = _browser_document_root(root)
+            sr = doc if doc is not None else root
+            raw_el = getattr(sr, "Element", None)
+            if raw_el is None or not hasattr(raw_el, "FindAllBuildCache"):
+                return out
+            uia = _u._AutomationClient.instance().IUIAutomation
+            ct_names = (
+                "ImageControl",
+                "HyperlinkControl",
+                "ButtonControl",
+                "TextControl",
+                "ListItemControl",
+                "DataItemControl",
+                "GroupControl",
+            )
+            ct_ids = [getattr(_u.ControlType, t) for t in ct_names if hasattr(_u.ControlType, t)]
+            if not ct_ids:
+                return out
+            cond_ct = uia.CreateOrConditionFromArray(
+                [uia.CreatePropertyCondition(_u.PropertyId.ControlTypeProperty, cid) for cid in ct_ids]
+            )
+            cond = uia.CreateAndCondition(
+                cond_ct,
+                uia.CreatePropertyCondition(_u.PropertyId.IsOffscreenProperty, False),
+            )
+            cr = uia.CreateCacheRequest()
+            cr.AddProperty(_u.PropertyId.NameProperty)
+            cr.AddProperty(_u.PropertyId.ControlTypeProperty)
+            cr.AddProperty(_u.PropertyId.BoundingRectangleProperty)
+            arr = raw_el.FindAllBuildCache(4, cond, cr)
+            n = min(int(arr.Length or 0), 1200) if arr else 0
+            for i in range(n):
+                try:
+                    el = arr.GetElement(i)
+                    rc = el.CachedBoundingRectangle
+                    if not rc or (rc.right - rc.left) <= 4 or (rc.bottom - rc.top) <= 4:
+                        continue
+                    ct = _u.ControlTypeNames.get(el.CachedControlType, "").replace("Control", "")
+                    nm = " ".join((el.CachedName or "").split())
+                    if not nm and ct != "Image":
+                        continue
+                    box_t = (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
+                    key = (ct, box_t[0] // 4, box_t[1] // 4, box_t[2] // 4, box_t[3] // 4)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    out.append({"name": nm, "type": ct, "box": box_t})
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return out
+
+
+def _infer_snip_params_from_utterance(mode: str, target: str, utterance: str) -> tuple[str, str]:
+    """Safely fill missing target or thumbnail mode when user named an explicit thumbnail/card in utterance."""
+    utt = " ".join(str(utterance or "").strip().split())
+    utt_low = utt.lower()
+    m_out = mode
+    t_out = target
+    wants_thumb = bool(re.search(r"\b(?:thumbnail|thumb|image|photo|pic|picture|poster|cover|avatar)\b", utt_low))
+    if wants_thumb and m_out in ("auto", "card"):
+        m_out = "thumbnail"
+    if not t_out and utt_low:
+        m = re.search(
+            r"\b(?:crop|snip|cut|capture)\s+(?:out\s+)?(?:only\s+)?(?:the\s+)?(.+?)\s+(?:thumbnail|thumb|image|photo|pic|picture|card|poster|chart|video)\b",
+            utt_low,
+        )
+        if m:
+            cand = re.sub(r"^(?:this|that|my|the)\s+", "", m.group(1).strip(" ,.!?\"'")).strip()
+            if cand and cand not in ("screen", "window", "page", "current", "whole", "entire", "full"):
+                t_out = cand
+    return m_out, t_out
+
+
 def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
     """Execute a desktop tool safely. Returns (response_dict, optional_jpeg_b64)."""
     global _LAST_SEARCH_CLICK_TS, _LAST_CLICKED_UI_TARGET, _LAST_SEARCH_TYPED, _LAST_SEARCH_TYPED_TS, _PREFERRED_BROWSER, _LAST_MEDIA_INTENT, _LAST_MEDIA_TOGGLE_TS, _LAST_MEDIA_TOGGLE_INTENT, _LAST_PAUSE_ACTION_TS, _LAST_PLAY_ACTION_TS, _LAST_WEB_TRANSITION_TS, _LAST_SCREENSHOT_PATH
@@ -417,6 +507,88 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             ),
             None,
         )
+    if name == "app_audio":
+        return audio_mixer.run_app_audio(args), None
+    if name == "smart_snip":
+        snip_mode = str(args.get("mode") or "auto").strip().lower()
+        snip_target = str(args.get("target") or "").strip()
+        snip_box = args.get("box") if args.get("box") is not None else args.get("region")
+        if not snip_box:
+            snip_mode, snip_target = _infer_snip_params_from_utterance(
+                snip_mode, snip_target, _LAST_USER_UTTERANCE
+            )
+        snip_folder = str(args.get("folder") or "").strip()
+        snip_file = str(args.get("filename") or "").strip()
+        snip_clip = bool(args.get("copy_clipboard", True))
+        _report_status("Cropping region cleanly...")
+        def _snip_ocr_lines(im):
+            try:
+                _ensure_ocr_worker(ready_timeout=3.5)
+            except Exception:
+                pass
+            return _ocr_extract_lines(img=im, timeout=2.5)
+
+        snip_res, snip_img = smart_snip.snip_region(
+            mode=snip_mode,
+            folder=snip_folder,
+            filename=snip_file,
+            copy_clipboard=snip_clip,
+            target=snip_target,
+            box=snip_box,
+            uia_boxes_fn=_collect_smart_snip_uia_boxes,
+            ocr_lines_fn=_snip_ocr_lines,
+        )
+        if not snip_res.get("ok"):
+            return snip_res, None
+        snipped_path = str(snip_res.get("path") or "")
+        if snipped_path:
+            globals()["_LAST_SCREENSHOT_PATH"] = (snipped_path, time.time())
+            try:
+                disk_assistant.invalidate_index()
+            except Exception:
+                pass
+        dest_app = str(args.get("app") or args.get("destination") or "").strip()
+        dest_contact = str(args.get("contact") or "").strip()
+        if not dest_app and dest_contact:
+            dest_app = "whatsapp"
+        if dest_app:
+            d_low = dest_app.lower()
+            send_flag = bool(args.get("send", True))
+            cap_txt = str(args.get("caption") or "").strip()
+            _report_status(f"Sending crop to {dest_contact or dest_app}...")
+            if d_low == "whatsapp":
+                send_res, send_img = run_tool(
+                    "send_file_whatsapp",
+                    {
+                        "path": snipped_path,
+                        "contact": dest_contact,
+                        "caption": cap_txt,
+                        "send": send_flag,
+                        "capture_screen": False,
+                    },
+                )
+            else:
+                paste_args = {
+                    "path": snipped_path,
+                    "caption": cap_txt,
+                    "send": send_flag,
+                    "capture_screen": False,
+                }
+                if dest_contact:
+                    paste_args["contact"] = dest_contact
+                if d_low != "active":
+                    paste_args["app"] = dest_app
+                send_res, send_img = run_tool("paste_disk_file", paste_args)
+            merged = dict(snip_res)
+            if isinstance(send_res, dict):
+                merged["send_result"] = send_res
+                merged["sent"] = bool(send_res.get("ok"))
+                if not send_res.get("ok"):
+                    merged["ok"] = False
+                    merged["error"] = send_res.get("error", "Could not send snipped image.")
+                    merged["snipped_path"] = snipped_path
+            return merged, (send_img or snip_img)
+        return snip_res, snip_img
     if name == "transform_and_send_file":
         fq_t = str(args.get("file_query") or "").strip()
         p_t = str(args.get("path") or "").strip()
@@ -1468,6 +1640,47 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                     candidates = non_exit
         is_pause_req = target in _VIDEO_PAUSE_TARGETS
         is_play_req = target in _VIDEO_PLAY_TARGETS
+        _u_low_media = (_LAST_USER_UTTERANCE or "").lower()
+        _utt_wants_resume_only = bool(
+            _u_low_media
+            and re.search(r"\b(?:resum\w*|resuem|unpaus\w*|continu\w*)\b|\b(?:play)\b", _u_low_media)
+            and not re.search(r"\b(?:pause|stop|hold|freeze)\b", _u_low_media)
+        )
+        if is_pause_req and _utt_wants_resume_only:
+            return (
+                {
+                    "ok": False,
+                    "wrong_media_action": True,
+                    "error": (
+                        f"Target '{args.get('name') or target}' is a Pause control, but the user asked to resume/play — "
+                        "call click_ui_element({'name': 'Play'}) (or 'Play <song>' on Spotify) instead."
+                    ),
+                },
+                capture_screen_jpeg_b64(grid=True),
+            )
+        _sp_has_ordinal = bool(re.search(r"\b(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\b|#\s*\d", _u_low_media))
+        _sp_wants_current_play = bool(
+            _utt_wants_resume_only
+            and (
+                not _LAST_SEARCH_TYPED
+                or not _extract_requested_song_query(_u_low_media)
+                or bool(re.search(r"\b(?:current|resum\w*|resuem|unpaus\w*|continu\w*|play\s+(?:it|this|that))\b", _u_low_media))
+            )
+        )
+        if is_spotify and scope == "active" and is_play_req and target in ("play", "play video", "play reel", "resume", "unpause") and _sp_wants_current_play and not _sp_has_ordinal:
+            p_sp_bar, r_sp_bar = _inspect_player_play_pause(scope=scope)
+            if r_sp_bar is not None:
+                candidates = [r_sp_bar]
+                args = {k: v for k, v in args.items() if k != "index"}
+            elif p_sp_bar is not None:
+                return (
+                    {
+                        "ok": True,
+                        "already_playing": True,
+                        "note": "Spotify is already playing (Pause button is visible on the bottom player bar).",
+                    },
+                    capture_screen_jpeg_b64(grid=True),
+                )
         if candidates and is_play_req:
             import re as _re_pl
             _bad_play = ("unable to", "cannot ", "failed to", "error")
@@ -1852,10 +2065,18 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 sp_edits = _find_search_edit(scope="active")
                 if sp_edits:
                     err_payload["opened_search_box"] = _format_ui_items(sp_edits, limit=2)
-                err_payload["hint"] = (
-                    f"Track button '{target}' is not visible on the current Spotify screen. "
-                    "Do NOT click bare 'Play' or guess a random badge — click 'What do you want to play?' (Search box) and search the song first."
-                )
+                _p_sp_e, _r_sp_e = _inspect_player_play_pause(scope="active", allow_hover=False)
+                if _r_sp_e is not None:
+                    err_payload["player_paused"] = True
+                    err_payload["hint"] = (
+                        f"Track button '{target}' is not visible on the current Spotify screen, and the bottom player bar shows 'Play' (PAUSED — NOT playing!). "
+                        "NEVER say it is already playing after this error. Call click_ui_element({'name': 'Play'}) to resume the current song, or search the requested song in 'What do you want to play?'."
+                    )
+                else:
+                    err_payload["hint"] = (
+                        f"Track button '{target}' is not visible on the current Spotify screen — do NOT claim it is already playing. "
+                        "Do NOT click a random playlist card — click 'What do you want to play?' (Search box) and search the song first."
+                    )
             elif is_fullscreen_req and scope == "active":
                 err_payload["hint"] = (
                     "No labeled Fullscreen button was exposed (player controls are hovered). "
@@ -1987,6 +2208,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                             min(
                                 vp_pool,
                                 key=lambda c: (
+                                    0 if (is_spotify and c["cy"] >= int(sh_vp * 0.78)) else 1,
                                     0 if not c.get("_hover_only") else 1,
                                     0 if c["type"] == "Button" else 1,
                                     0 if c["name"].lower().split("(")[0].strip() in (norm_btn, target) else 1,
@@ -2520,7 +2742,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         if cleared_search_fallback or selected_search:
             payload["cleared_search"] = True
             payload["selection_ready"] = True
-            payload["note"] = "Cleared and focused search box; call type_text directly."
+            payload["note"] = "Cleared and focused search box (nothing searched or played yet); stay silent and call type_text directly in this turn."
         elif target in _CLEAR_SEARCH_TARGETS:
             payload["cleared_search"] = True
             payload["note"] = "Cleared search; click the app's search input box before typing."
@@ -2796,36 +3018,17 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         ):
             if low_match_name.startswith(("play ", "play\xa0")) and match["type"] in ("Button", "DataItem", "ListItem"):
                 sp_confirm: bool | None = None
-                retried_hover_click = False
-                sp_checks = 0
                 t_sp_click = time.monotonic()
                 dl_sp_v = t_sp_click + 1.55
-                _abort_wait(0.45)
+                _abort_wait(0.38)
                 while True:
                     sp_confirm = _spotify_playback_confirm_state(match["name"], scope=scope, click_xy=(click_cx, click_cy))
-                    sp_checks += 1
                     if sp_confirm is True:
                         break
-                    can_retry_sp = bool(
-                        not retried_hover_click
-                        and _LAST_SPOTIFY_SAW_SAME_PLAY
-                        and (match.get("_hover_only") or sp_checks >= 2)
-                    )
-                    if can_retry_sp and not _abort_wait(0.02):
-                        retried_hover_click = True
-                        pyautogui.moveTo(click_cx, click_cy, duration=0.02)
-                        time.sleep(0.06)
-                        pyautogui.click(click_cx, click_cy, button=btn)
-                        dl_sp_v = max(dl_sp_v, time.monotonic() + 0.70)
-                        if _abort_wait(0.22):
-                            break
-                        continue
-                    if time.monotonic() >= dl_sp_v or _abort_wait(0.10):
+                    if time.monotonic() >= dl_sp_v or _abort_wait(0.12):
                         break
                 if _LAST_SPOTIFY_NOW_PLAYING:
                     res_payload["now_playing"] = _LAST_SPOTIFY_NOW_PLAYING
-                if retried_hover_click:
-                    res_payload["hover_retried"] = True
                 if sp_confirm is True:
                     res_payload["playback_active"] = True
                     res_payload["media_resumed"] = True
@@ -3689,6 +3892,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                                     last_clicked_field == "search"
                                     or _is_search_box_target_name(last_clicked_field)
                                     or "what do you want" in last_clicked_field
+                                    or (is_sp_before and requested_submit)
                                 ):
                                     if _ensure_input_control_focused(
                                         avail_search_edits[0]["name"],
@@ -3699,6 +3903,9 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                                         settle_timeout=0.22,
                                     ):
                                         recovered_focus = True
+                                        foc_is_search_box = True
+                                        last_clicked_field = (avail_search_edits[0]["name"] or "search").lower()
+                                        _record_wv2_focus("search")
                             if not recovered_focus:
                                 if is_search_flow and avail_search_edits:
                                     unfocused_reason = "No search Edit box is focused yet in the browser."

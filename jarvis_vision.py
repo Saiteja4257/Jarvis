@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     import time
     import uiautomation as auto
     from jarvis_apps import _fold_ascii, _format_ui_items, _window_browser_key
-    from jarvis_media import _inspect_player_play_pause, _is_spotify_window, _spotify_norm_title
+    from jarvis_media import _VIDEO_SITE_HINTS, _inspect_player_play_pause, _is_spotify_window, _spotify_norm_title
     from jarvis_prompts import _fast_model, _planner_model, load_gemini_keys
     from jarvis_tools import run_tool
 
@@ -3124,6 +3124,30 @@ def _is_abort_stop_phrase(text: str) -> bool:
         return False
 
     return bool(_re_stop.match(r"^(?:no|hey|ok|okay|wait|please)[,\s]+(?:stop|cancel|abort)(?:\s+(?:it|that|this|now|right\s+now|please))?$", s))
+
+
+def _should_route_idle_stop_to_media(text: str, is_idle: bool, active_audio_fn=None) -> bool:
+    """Return True when ambiguous 'stop it/that/this' should stop active media instead of aborting an idle assistant."""
+    if not is_idle:
+        return False
+    import re as _re_ims
+
+    s = " ".join(str(text or "").strip().lower().split())
+    s = _re_ims.sub(r"^(?:hey\s+jarvis|ok(?:ay)?\s+jarvis|jarvis)[,.\s]+", "", s).strip(".,!? ")
+    if s not in ("stop it", "stop that", "stop this"):
+        return False
+    try:
+        cur_w = _active_window_title()
+        cur_low = cur_w.lower()
+        if _is_spotify_window(cur_w) or any(v in cur_low for v in _VIDEO_SITE_HINTS):
+            return True
+        if _inspect_player_play_pause(scope="active", allow_hover=False)[0] is not None:
+            return True
+        if callable(active_audio_fn) and active_audio_fn():
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def cancel_active_goal(reason: str = "User interrupted"):

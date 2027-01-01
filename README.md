@@ -1,6 +1,6 @@
 # Jarvis-Beta (Desktop Jarvis)
 
-A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
+A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
 
 ---
 
@@ -15,7 +15,7 @@ A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`g
 - **Click-Through Top-Bar Mascot:** Per-pixel alpha layered window (`UpdateLayeredWindow` + `WS_EX_NOACTIVATE`) with 4×-supersampled rendering, edge-aware bar expansion (left/center/right), spring bounce, blinking eyes, smooth letter-by-letter floating captions, mic mute, speaker mute (captions-only by default), live-screen toggle, numbered interactive file chooser overlay, and spherical implosion exit animation.
 - **Mascot Menu UI (`≡` Button):** 4×-AA matte charcoal interface with smooth single-window slide+fade transitions, spring scrolling, and 5 tabs:
   - **How to Use** — quick start guide & control overview
-  - **Features** — 10 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, and Hybrid AI Router
+  - **Features** — 12 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, and Per-App Audio Mixer
   - **Voice & Shortcuts** — spoken examples across all capabilities & keyboard shortcut reference
   - **Settings** — live customization without hand-editing `.env`
   - **About** — active model, voice, FPS, speed, accent, key count, and config paths
@@ -63,6 +63,15 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 - **Non-Invasive Master & Per-Feature Toggles (`gemini` | `groq` | `auto`):** Cleanly routes WhatsApp auto-replies (`WA_REPLY_PROVIDER`), incoming WhatsApp file-request extraction (`WA_EXTRACT_PROVIDER`), visual screen monitors (`VISUAL_MONITOR_PROVIDER`), Visual Time-Machine frame selection (`SCREEN_RECALL_PROVIDER`), and disk image reading (`DISK_IMAGE_PROVIDER`), or sets a single master default (`LLM_HELPER_PROVIDER`).
 - **Live Hot-Reload & Key Failover:** Any edits saved to `.env` (`GROQ_API_KEY*`, `GROQ_FAST_MODEL`, `GROQ_VISION_MODEL`, `GROQ_SEARCH_MODEL`, `GROQ_REASONING_EFFORT`, `SCREEN_XRAY_PROVIDER`, `LLM_HELPER_PROVIDER`, or per-feature toggles) apply live on the next tool/helper call without restarting Jarvis, with automatic failover rotation and cooldowns across configured keys.
 
+### 11. Smart Region, Thumbnail & QR Auto-Cropper (`smart_snip.py`)
+- **Targeted Region & Thumbnail Cropping (`smart_snip`):** Captures only the requested thumbnail/image (`mode='thumbnail'`, `target='...'`), card (`mode='card'`), QR code (`mode='qr'`), popup/modal (`mode='popup'`), chart/code region, or `0..1000` normalized `box=[x1, y1, x2, y2]` cleanly excluding browser chrome and the taskbar.
+- **UIA + OCR + Background-Gutter Pairing:** Pairs live Windows UIA bounding boxes and `Windows.Media.Ocr` anchors with dense visual rectangle detection so named thumbnails and cards crop accurately without hardcoding site layouts.
+- **Clipboard Copy & Direct Share:** Saves cropped PNGs to `Pictures\Snips` (or `Screenshots`/`Desktop`/`Downloads`/`Documents`), copies both `CF_HDROP` and `CF_DIB` to the clipboard, and can immediately forward the crop to WhatsApp or another app.
+
+### 12. Per-Application Windows Volume Mixer (`audio_mixer.py`)
+- **Direct Windows Core Audio Control (`app_audio`):** Uses Windows Core Audio COM (`IAudioSessionManager2` / `ISimpleAudioVolume` via bundled `comtypes`) to adjust volume (`set`, `up`, `down`), `mute`, `unmute`, `toggle_mute`, or list active per-app audio sessions (Spotify, Chrome, Discord, VLC, Edge, Teams, Zoom, etc.) without changing master Windows volume or opening Mixer UI.
+- **Background Ducking (`duck_others`):** Lowers all other active audio sessions cleanly (default `duck_to=20%`) while keeping your target app clear, plus idle playback-aware media routing (`"stop it"` routes to Pause when media is playing).
+
 ---
 
 ## Project Structure
@@ -70,7 +79,7 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 | File | Purpose |
 | :--- | :--- |
 | `desktop_jarvis.py` | Main Gemini Live runtime, audio WSOLA playback, turn guards, tool queue, and live screen streaming hook |
-| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 27 `TOOLS` declarations |
+| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 29 `TOOLS` declarations |
 | `jarvis_vision.py` | Multi-layer Windows UIA tree walker, persistent `Windows.Media.Ocr` worker, canvas seat-grid annotation, and SoM badges |
 | `jarvis_apps.py` | Start Menu/PWA cache, window management, browser tab control, chooser overlay emission, and HUD status callbacks |
 | `jarvis_media.py` | Media playback verification, WebView2 focus bridge helpers, volume/slider control, and fullscreen state verification |
@@ -81,6 +90,8 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 | `screen_recall.py` | 60-minute deduped Visual Time-Machine ring buffer, URL/privacy tracker, lazy OCR, and multimodal recall/reopen |
 | `screen_xray.py` | Live Screen X-Ray (`xray_screen`) for price/deal/repo web lookup via Groq (`browser_search` + vision) with automatic Gemini `google_search` fallback |
 | `llm_router.py` | Live `.env`-hot-reloaded router (`gemini` / `groq` / `auto`) for WhatsApp replies, extractors, visual monitors, screen recall, and disk images |
+| `smart_snip.py` | Targeted thumbnail, card, QR code, modal, and `[x1, y1, x2, y2]` screen cropper with UIA/OCR pairing and dual clipboard export |
+| `audio_mixer.py` | Per-application Windows Core Audio mixer (`list`, `set`, `up`, `down`, `mute`, `unmute`, `duck_others`) via `comtypes` |
 | `system_controls.py` | Direct Windows controls (brightness, battery, CPU/RAM, Wi-Fi, Bluetooth, Dark Mode, Lock PC, and PNG screenshot capture) |
 | `jarvis_config.py` | Portable config/log paths (`%APPDATA%\Jarvis-Beta`), `.env` & `settings.json` persistence, startup CLI merging, and API key setup dialog |
 | `overlay.py` | Floating top-center mascot overlay UI, interactive pill/chooser cards, captions, and 4×-AA Mascot Menu & Settings panel |
@@ -169,7 +180,7 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 ## Built-in Tools
 
-`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `execute_goal`, and `quit_jarvis`.
+`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `execute_goal`, and `quit_jarvis`.
 
 ---
 

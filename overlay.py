@@ -623,9 +623,20 @@ def _draw_chat_vector(canvas, draw, x, y, chat_open, hovered, accent: str = "ult
         )
 
 
+def _get_desktop_jarvis():
+    """Return the active desktop_jarvis module (imported or __main__) without triggering heavy imports."""
+    dj = sys.modules.get("desktop_jarvis")
+    if dj is not None:
+        return dj
+    main_mod = sys.modules.get("__main__")
+    if main_mod is not None and (hasattr(main_mod, "_MONITOR_MANAGER") or hasattr(main_mod, "__DJ_NS__")):
+        return main_mod
+    return None
+
+
 def _get_monitor_manager():
     """Return desktop_jarvis._MONITOR_MANAGER without forcing heavy module imports if unloaded."""
-    dj = sys.modules.get("desktop_jarvis")
+    dj = _get_desktop_jarvis()
     return getattr(dj, "_MONITOR_MANAGER", None) if dj is not None else None
 
 
@@ -1370,11 +1381,27 @@ _FEATURES_CATALOG = [
             "Switches Screen X-Ray and background helpers live between Groq and Gemini with automatic failover.",
         ],
     ),
+    (
+        "SMART SNIP",
+        "Thumbnail, QR & Modal Auto-Cropper",
+        [
+            "Crops named thumbnails, cards, QR codes, or popups to Pictures\\Snips & clipboard and sends directly.",
+        ],
+    ),
+    (
+        "APP AUDIO",
+        "Per-App Windows Volume Mixer",
+        [
+            "Sets, steps, mutes, or ducks background audio per app (Spotify, Chrome, Discord) via Core Audio.",
+        ],
+    ),
 ]
 
 _VOICE_EXAMPLES = [
     ("Apps & Tabs", '"Open Spotify"  •  "Open Amazon in Chrome"  •  "Close inactive tabs"  •  "Go back"'),
     ("Media", '"Play Shape of You"  •  "Pause"  •  "Go fullscreen"  •  "Skip 30s ahead"  •  "Mute"'),
+    ("App Audio", '"Set Spotify volume to 50%"  •  "Duck other apps for Discord"  •  "Mute Chrome"'),
+    ("Smart Snip", '"Crop the YouTube thumbnail"  •  "Snip only this QR code"  •  "Send cropped popup to Shashank"'),
     ("Chats & Files", '"Send resume to Shashank"  •  "Read PAN number without opening"  •  "Send this QR to my number"'),
     ("Time-Machine", '"What error did I see 15 min ago?"  •  "Pull back up that GitHub repo"'),
     ("Screen X-Ray", '"Check if this laptop price is good"  •  "Find that GitHub tool in this video"  •  "Open the Flipkart deal"'),
@@ -2059,6 +2086,12 @@ def _cg_emblem_icon(kind: str, box_px: int, tint_rgb: tuple[int, int, int]) -> I
         d.line((top_r[0], top_r[1], bot_r[0], bot_r[1]), fill=col, width=max(2, w - 1))
         for nx, ny, fill_n in ((left_pt[0], left_pt[1], col), (top_r[0], top_r[1], (*tint_rgb, 210)), (bot_r[0], bot_r[1], (*tint_rgb, 140))):
             d.ellipse((nx - nr, ny - nr, nx + nr, ny + nr), fill=fill_n, outline=col, width=max(2, w - 1))
+    elif kind == "snip":
+        c0, c1, arm = S * 0.24, S * 0.76, S * 0.14
+        for sx, sy, dx, dy in ((c0, c0, arm, arm), (c1, c0, -arm, arm), (c0, c1, arm, -arm), (c1, c1, -arm, -arm)):
+            d.line((sx, sy, sx + dx, sy), fill=col, width=w)
+            d.line((sx, sy, sx, sy + dy), fill=col, width=w)
+        d.rounded_rectangle((S * 0.35, S * 0.37, S * 0.65, S * 0.63), radius=S * 0.04, fill=(*tint_rgb, 95), outline=col, width=max(2, w - 1))
 
     out = im.resize((box_px, box_px), Image.Resampling.LANCZOS)
     _CG_ICON_CACHE[key] = out
@@ -2164,11 +2197,23 @@ _FEATURES_BENTO: tuple[tuple[str, tuple[int, int, int], str, str, str, tuple[str
         "Toggles X-Ray, WhatsApp replies, Visual Monitors, Recall & image reader live via .env.",
         ("Groq + Gemini", "Auto Failover", "Live .env"),
     ),
+    (
+        "snip", _CG_RGB["teal"], "SMART SNIP", "Thumbnail, QR & Modal Crop",
+        "Crops named thumbnails, cards, QR codes, or popups to clipboard and sends across apps.",
+        ("Target / Box", "QR & Modal", "Clip + Send"),
+    ),
+    (
+        "speaker", _CG_RGB["amber"], "APP AUDIO", "Per-App Volume Mixer",
+        "Sets volume, mutes, or lowers other background apps per process using Windows Core Audio.",
+        ("Per-App %", "Duck Others", "No Mixer UI"),
+    ),
 )
 
 _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...] = (
     ("apps", _CG_RGB["violet"], "Apps & Tabs", ('"Open Spotify"', '"Open Amazon in Chrome"', '"Close inactive tabs"', '"Go back"')),
     ("media", _CG_RGB["emerald"], "Music & Video", ('"Play Shape of You"', '"Pause"', '"Go fullscreen"', '"Skip 30s ahead"', '"Mute"')),
+    ("speaker", _CG_RGB["amber"], "Per-App Audio Mixer", ('"Set Spotify volume to 50%"', '"Mute Chrome"', '"Duck other apps for Discord"')),
+    ("snip", _CG_RGB["teal"], "Smart Snip & QR Crop", ('"Crop the YouTube thumbnail"', '"Crop only this QR code"', '"Send cropped popup to Shashank"')),
     ("chat_files", _CG_RGB["teal"], "Chats & File Reader", ('"Send resume to Shashank"', '"Send this QR to my number"', '"Read PAN number without opening"')),
     ("recall", _CG_RGB["blue"], "Visual Time-Machine", ('"What error did I see 15 min ago?"', '"What was that Amazon price?"', '"Pull back up that GitHub repo"')),
     ("xray", _CG_RGB["teal"], "Live Screen X-Ray", ('"Check if this laptop price is good"', '"Compare on Flipkart and Amazon"', '"Find that GitHub tool in this video"')),
@@ -2371,21 +2416,23 @@ class _DesktopWorkspacePanel:
         cnt = _active_monitor_count() if mon_count is None else max(0, int(mon_count))
         vis_rows = min(3, cnt)
         if cnt <= 0:
-            mon_h = self._px(21) + self._px(26) + self._px(18)
+            mon_h = self._px(20) + self._px(26) + self._px(7)
         else:
-            mon_h = self._px(21) + vis_rows * self._px(33) + max(0, vis_rows - 1) * self._px(2)
+            mon_h = self._px(20) + vis_rows * self._px(31) + max(0, vis_rows - 1) * self._px(2) + self._px(5)
             if cnt > vis_rows:
                 mon_h += self._px(14)
-            mon_h += self._px(18)
         return (
             self._px(42)
             + self._px(15)
-            + len(self.TABS) * self._px(32)
-            + self._px(18)
+            + len(self.TABS) * self._px(30)
+            + self._px(12)
             + mon_h
-            + self._px(18)
-            + 3 * self._px(34)
-            + self._px(80)
+            + self._px(10)
+            + self._px(14)
+            + 3 * self._px(32)
+            + self._px(10)
+            + self._px(65)
+            + self._px(8)
         )
 
     def _menu_max_height(self) -> int:
@@ -3064,7 +3111,7 @@ class _DesktopWorkspacePanel:
         _draw_ui_text(img, (pad_x + self._px(4), y), "MENU", self.f_micro, _CG_RGB["fg_muted"], weight=700, max_width=w - pad_x * 2)
         y += self._px(14)
 
-        nav_h = self._px(30)
+        nav_h = self._px(28)
         nav_gap = self._px(2)
         nav_r = self._px(8)
         for tid, label, _sub in self.TABS:
@@ -3093,14 +3140,14 @@ class _DesktopWorkspacePanel:
             hits.append((pad_x, y, w - pad_x, y + nav_h, bid, lambda t=tid: self.select_section(t)))
             y += nav_h + nav_gap
 
-        y += self._px(6)
+        y += self._px(4)
         draw.line((pad_x, y, w - pad_x, y), fill=_CG_RGBA["border_hair"], width=1)
-        y += self._px(11)
+        y += self._px(8)
 
         # --- Active Monitors & Quick Stop Strip (strictly pinned above Controls & Footer) ---
-        foot_h = self._px(69)
+        foot_h = self._px(65)
         fy = h - foot_h - self._px(5)
-        ctrl_reserve = self._px(14) + 3 * self._px(32) + 2 * self._px(2) + self._px(22)
+        ctrl_reserve = self._px(14) + 3 * self._px(30) + 2 * self._px(2) + self._px(18)
 
         mon_hdr_y = y
         mon_lbl = f"MONITORS ({len(mons)})" if mons else "MONITORS"
@@ -3123,29 +3170,30 @@ class _DesktopWorkspacePanel:
         else:
             none_m = _ui_text_mask("0 active", self.f_micro, weight=600, max_width=80)
             _draw_ui_text(img, (w - pad_x - none_m.width - self._px(4), mon_hdr_y), "0 active", self.f_micro, _CG_RGB["fg_muted"], weight=600, max_width=80)
-        y += self._px(21)
+        y += self._px(20)
 
         rows_budget = max(0, (fy - ctrl_reserve - self._px(4)) - y)
         if not mons:
             empty_h = self._px(26)
-            _draw_rounded_card(img, (pad_x, y, w - pad_x, y + empty_h), self._px(7), _CG_RGBA["bg_code"], _CG_RGBA["border_hair"])
-            dot_e = self._px(6)
-            img.alpha_composite(_menu_dot_img((120, 122, 134), dot_e), (pad_x + self._px(10), y + (empty_h - dot_e) // 2))
-            em = _ui_text_mask("No active watchers", self.f_micro, weight=400, max_width=w - pad_x * 2 - 28)
-            _draw_ui_text(img, (pad_x + self._px(22), y + (empty_h - em.height) // 2), "No active watchers", self.f_micro, _CG_RGB["fg_muted"], weight=400, max_width=w - pad_x * 2 - 28)
-            y += empty_h + self._px(9)
+            if rows_budget >= empty_h:
+                _draw_rounded_card(img, (pad_x, y, w - pad_x, y + empty_h), self._px(7), _CG_RGBA["bg_code"], _CG_RGBA["border_hair"])
+                dot_e = self._px(6)
+                img.alpha_composite(_menu_dot_img((120, 122, 134), dot_e), (pad_x + self._px(10), y + (empty_h - dot_e) // 2))
+                em = _ui_text_mask("No active watchers", self.f_micro, weight=400, max_width=w - pad_x * 2 - 28)
+                _draw_ui_text(img, (pad_x + self._px(22), y + (empty_h - em.height) // 2), "No active watchers", self.f_micro, _CG_RGB["fg_muted"], weight=400, max_width=w - pad_x * 2 - 28)
+                y += empty_h + self._px(7)
         else:
-            m_row_h = self._px(33)
+            m_row_h = self._px(31)
             m_gap = self._px(2)
             row_step = m_row_h + m_gap
-            fit_all = max(1, (rows_budget + m_gap) // row_step)
+            fit_all = max(0, (rows_budget + m_gap) // row_step)
             if len(mons) <= min(3, fit_all):
                 show_n = len(mons)
             else:
-                fit_with_hint = max(1, (rows_budget - self._px(14) + m_gap) // row_step)
+                fit_with_hint = max(0, (rows_budget - self._px(14) + m_gap) // row_step)
                 show_n = min(3, len(mons), fit_with_hint)
             stop_w = self._px(42)
-            stop_h = self._px(20)
+            stop_h = self._px(19)
             mdot_sz = self._px(7)
             for idx_m, rule in enumerate(mons[:show_n]):
                 mid = str(rule.get("id") or "")
@@ -3155,7 +3203,7 @@ class _DesktopWorkspacePanel:
                 txt_x = pad_x + self._px(22)
                 txt_max_w = max(40, (w - pad_x - stop_w - self._px(12)) - txt_x)
                 _draw_ui_text(img, (txt_x, y + self._px(1)), m_title, self.f_small, _CG_RGB["fg_main"], weight=600, max_width=txt_max_w)
-                _draw_ui_text(img, (txt_x, y + self._px(16)), m_sub, self.f_micro, _CG_RGB["fg_muted"], weight=400, max_width=txt_max_w)
+                _draw_ui_text(img, (txt_x, y + self._px(15)), m_sub, self.f_micro, _CG_RGB["fg_muted"], weight=400, max_width=txt_max_w)
 
                 sx2 = w - pad_x - self._px(6)
                 sx1 = sx2 - stop_w
@@ -3170,15 +3218,15 @@ class _DesktopWorkspacePanel:
                 _draw_ui_text(img, (sx1 + (stop_w - sm_btn.width) // 2, sy1 + (stop_h - sm_btn.height) // 2), "Stop", self.f_micro, s_fg, weight=700, max_width=stop_w - 4)
                 hits.append((sx1, sy1, sx2, sy1 + stop_h, bid_s, lambda m_id=mid: self._action_stop_monitor(m_id)))
                 y += row_step
-            if len(mons) > show_n:
+            if len(mons) > show_n and (y + self._px(14)) <= (fy - ctrl_reserve - self._px(2)):
                 extra_txt = f"+{len(mons) - show_n} more active — Stop All clears all"
                 _draw_ui_text(img, (pad_x + self._px(6), y), extra_txt, self.f_micro, _CG_RGB["fg_muted"], weight=400, max_width=w - pad_x * 2)
                 y += self._px(14)
-            y += self._px(7)
+            y += self._px(5)
 
         y += self._px(2)
         draw.line((pad_x, y, w - pad_x, y), fill=_CG_RGBA["border_hair"], width=1)
-        y += self._px(10)
+        y += self._px(8)
 
         _draw_ui_text(img, (pad_x + self._px(4), y), "CONTROLS", self.f_micro, _CG_RGB["fg_muted"], weight=700, max_width=w - pad_x * 2)
         y += self._px(14)
@@ -3188,7 +3236,7 @@ class _DesktopWorkspacePanel:
             ("sw_mic", "Microphone", "Muted" if self.overlay.mic_muted else "Listening", not self.overlay.mic_muted, self.overlay.toggle_mic),
             ("sw_spk", "Speaker Voice", "Muted" if self.overlay.muted else "Active", not self.overlay.muted, self.overlay.toggle_speaker),
         ]
-        row_h = self._px(32)
+        row_h = self._px(30)
         row_gap = self._px(2)
         sw_w, sw_h = self._px(32), self._px(18)
         for bid, title, sub, is_on, cb in sw_rows:
@@ -3710,7 +3758,7 @@ class _DesktopWorkspacePanel:
             y += self._px(44)
 
         elif tab_id == "features":
-            # 2-Column Visual Bento Grid (6 capability cards with custom vector emblems & chips)
+            # 2-Column Visual Bento Grid (capability cards with custom vector emblems & chips)
             gap_col = self._px(12)
             b_w = (cw - gap_col) // 2
             b_inner = b_w - inner_pad * 2
@@ -6290,7 +6338,7 @@ class Overlay:
             fc.hide()
         if self.session is not None and hasattr(self.session, "set_file_chooser"):
             self.session.set_file_chooser(None, advance_seq=False)
-        dj = sys.modules.get("desktop_jarvis")
+        dj = _get_desktop_jarvis()
         if dj is not None and hasattr(dj, "dismiss_file_chooser"):
             try:
                 dj.dismiss_file_chooser(chosen_path=chosen_path, clear_ambiguous=clear_ambiguous)
@@ -6314,7 +6362,7 @@ class Overlay:
         fc = getattr(self, "_file_chooser", None)
         if fc is not None and fc.is_alive():
             fc.hide()
-        dj = sys.modules.get("desktop_jarvis")
+        dj = _get_desktop_jarvis()
         if dj is not None and hasattr(dj, "dismiss_file_chooser"):
             try:
                 dj.dismiss_file_chooser(chosen_path=fpath, clear_ambiguous=True)
@@ -6503,7 +6551,7 @@ class Overlay:
         clamped = round(max(0.1, min(2.0, float(fps_val))), 2)
         self.fps = clamped
         self.args.fps = clamped
-        dj = sys.modules.get("desktop_jarvis")
+        dj = _get_desktop_jarvis()
         if dj is not None and hasattr(dj, "set_live_fps"):
             dj.set_live_fps(clamped)
         if save:
@@ -6525,7 +6573,7 @@ class Overlay:
         clamped = round(max(0.75, min(1.50, float(speed_val))), 2)
         self.spoken_speed = clamped
         self.args.spoken_speed = clamped
-        dj = sys.modules.get("desktop_jarvis")
+        dj = _get_desktop_jarvis()
         if dj is not None and hasattr(dj, "set_spoken_speed"):
             dj.set_spoken_speed(clamped)
         if self.session is not None and self.session._player is not None and hasattr(self.session._player, "set_speed"):
@@ -6710,7 +6758,7 @@ class Overlay:
         self._chat_hwnd = None
         self._chat_hwnds = ()
         self.chat_open = False
-        dj = sys.modules.get("desktop_jarvis")
+        dj = _get_desktop_jarvis()
         if dj is not None and getattr(dj, "APP_EXIT", None) is not None:
             dj.APP_EXIT.set()
         if self.session:
@@ -6875,7 +6923,7 @@ class Overlay:
 
     def tick(self):
         now = time.monotonic()
-        dj = sys.modules.get("desktop_jarvis")
+        dj = _get_desktop_jarvis()
         if self.session and dj is not None and getattr(dj, "APP_EXIT", None) is not None and dj.APP_EXIT.is_set():
             if self._implode_start is None:
                 self._implode_start = now

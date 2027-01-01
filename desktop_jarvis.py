@@ -40,11 +40,13 @@ import websockets
 from PIL import Image, ImageGrab
 
 import jarvis_config
+import audio_mixer
 import disk_assistant
 import file_transform
 import llm_router
 import screen_recall
 import screen_xray
+import smart_snip
 import system_controls
 
 jarvis_config.apply_env_defaults()
@@ -168,6 +170,7 @@ if TYPE_CHECKING:
         _is_search_box_target_name,
         _is_transactional_button_target,
         _run_tool_with_turn_token,
+        _should_route_idle_stop_to_media,
         _stop_ocr_worker,
         _thumb_changed,
         cancel_active_goal,
@@ -1391,6 +1394,12 @@ def _is_post_reply_refinement(tx_str: str, resumable_goal: str, resumable_app: s
         return True
     if re.search(r"^(?:no|not|use|select|pick|try|book|choose)[,\s]+\w+", low):
         return True
+    # Standalone new commands or status observations inside the active app are independent turns, not goal refinements.
+    if re.match(
+        r"^(?:play|pause|stop|resume|unpause|search|find|scroll|mute|unmute|volume|click|type|write|send|close|open|turn|skip|next|previous|you|it\b|this\b|that\b|hey\b|did\s+not|didn't|not\s+)",
+        low,
+    ):
+        return False
     if resumable_app and len(low.split()) <= 6:
         try:
             if _active_window_matches_app(_active_window_title(), "", resumable_app, resumable_app):
@@ -1757,7 +1766,22 @@ async def main(
                     _LAST_PLAY_ACTION_TS = 0.0
                     _LAST_MEDIA_TOGGLE_TS = 0.0
                     _LAST_MEDIA_TOGGLE_INTENT = ""
+                    is_idle_now = not bool(
+                        turn_pending_apps
+                        or tool_lock.locked()
+                        or tool_tasks
+                        or GOAL_ACTIVE.is_set()
+                        or (not reply_finished_after_tx and not TURN_ABORT.is_set())
+                    )
                     is_abort_stop = _is_abort_stop_phrase(tx_clean)
+                    if is_abort_stop and _should_route_idle_stop_to_media(
+                        tx_clean,
+                        is_idle_now,
+                        active_audio_fn=lambda: any(
+                            a.get("active") for a in (audio_mixer.run_app_audio({"action": "list"}).get("apps") or [])
+                        ),
+                    ):
+                        is_abort_stop = False
                     if is_abort_stop:
                         if any(w in tx_clean.lower() for w in ("stop everything", "stop all", "cancel everything", "cancel all")):
                             _MONITOR_MANAGER.clear_all()
@@ -2335,7 +2359,7 @@ async def main(
                                         pass
                                 tool_timeout = (
                                     26.0 if name == "open_app"
-                                    else (60.0 if name == "execute_goal" else (28.0 if name == "xray_screen" else (18.0 if name == "read_disk_file" else 9.0)))
+                                    else (60.0 if name == "execute_goal" else (28.0 if name == "xray_screen" else (18.0 if name in ("read_disk_file", "smart_snip") else 9.0)))
                                 )
                                 t_tool0 = time.monotonic()
                                 img_b64 = None
@@ -2808,19 +2832,39 @@ async def main(
                                     and last_nm in ("click_ui_element", "click_tag", "type_text")
                                     and "next_step" not in last_r
                                     and "pasted_message_sent" not in last_r
-                                    and (
+                                ):
+                                    if (
+                                        last_nm == "click_ui_element"
+                                        and last_r.get("selection_ready")
+                                        and not turn_submitted_queries
+                                        and not re.match(
+                                            r"^(?:only\s+|just\s+|please\s+)?(?:click|focus|clear|select|open)\s+(?:the\s+)?(?:search(?:\s+bar|\s+box|\s+input)?|what\s+do\s+you\s+want\s+to\s+play\??)$",
+                                            turn_user_text.strip().lower(),
+                                        )
+                                    ):
+                                        req_song_s = _extract_requested_song_query(turn_user_text)
+                                        if req_song_s:
+                                            last_r["next_step"] = (
+                                                f"Search box is now focused and cleared (neither searched nor playing '{req_song_s}' yet). "
+                                                f"Stay SILENT — do NOT speak to the user or end your turn; immediately call type_text({{'text': {req_song_s!r}, 'press_enter': True}}) right now."
+                                            )
+                                        elif re.search(r"\b(?:play|search|find|open|go\s+to|message|send|type|write)\b", turn_user_text.lower()):
+                                            last_r["next_step"] = (
+                                                "Search box is now focused and cleared (nothing searched or selected yet). "
+                                                "Stay SILENT — do NOT speak to the user or end your turn; immediately call type_text with the requested query right now."
+                                            )
+                                    elif (
                                         " | LATEST USER CHANGE: " in turn_user_text
                                         or re.search(r"\b(?:buy|book|order|purchase|checkout|pay|payment|proceed|continue|complete|finish|subscribe|apply|submit|register|qr)\b", turn_user_text.lower())
-                                    )
-                                ):
-                                    last_r["goal_state"] = {
-                                        "active_goal": turn_user_text[:240],
-                                        "reminder": (
-                                            "Continue immediately from the updated screenshot to finish ALL remaining steps of active_goal. "
-                                            "Do NOT stop on intermediate confirmation, Terms/Accept, Skip, or Continue popups — handle them to reach the requested payment/QR/final screen "
-                                            "(only stop at final payment authorization/QR/OTP or explicit user ambiguity)."
-                                        ),
-                                    }
+                                    ):
+                                        last_r["goal_state"] = {
+                                            "active_goal": turn_user_text[:240],
+                                            "reminder": (
+                                                "Continue immediately from the updated screenshot to finish ALL remaining steps of active_goal. "
+                                                "Do NOT stop on intermediate confirmation, Terms/Accept, Skip, or Continue popups — handle them to reach the requested payment/QR/final screen "
+                                                "(only stop at final payment authorization/QR/OTP or explicit user ambiguity)."
+                                            ),
+                                        }
                             for img_b64 in pending_images:
                                 if not await ws_send(json.dumps({
                                     "realtimeInput": {
@@ -3269,7 +3313,12 @@ async def main(
                                 if not _begin_user_turn(txt_clean, is_speech=False):
                                     continue
                                 wire_text = txt_clean
-                                if not _is_abort_stop_phrase(txt_clean):
+                                if _is_abort_stop_phrase(txt_clean):
+                                    wire_text = (
+                                        f"{txt_clean}\n"
+                                        "[MEDIA PAUSE/STOP: User is idle while media is playing/open — call click_ui_element({'name': 'Pause'}) now to pause media cleanly.]"
+                                    )
+                                else:
                                     if pre_clar_goal and _classify_mid_task_update(txt_clean, pre_clar_goal) == "refine":
                                         wire_text = (
                                             f"{txt_clean}\n"
@@ -3325,6 +3374,20 @@ async def main(
                                             wire_text = (
                                                 f"{txt_clean}\n"
                                                 "[TOOL REQUIRED: Call find_disk_files or open_app to perform this file action. NEVER claim any file is opened or closed without executing the tool and verifying ok:true/opened:true in THIS turn.]"
+                                            )
+                                        elif re.search(
+                                            r"\b(?:(?:current|existing|same)\s+(?:song|track|music)|is\s+paused|played\s+and\s+(?:paused|resumed)|did\s+not\s+(?:play|resume|pause)|didn'?t\s+(?:play|resume|pause))\b",
+                                            txt_clean.lower(),
+                                        ):
+                                            wire_text = (
+                                                f"{txt_clean}\n"
+                                                "[TOOL REQUIRED: Check or toggle live playback via click_ui_element({'name': 'Play'}) or click_ui_element({'name': 'Pause'}) — NEVER claim 'already playing' from cached screen frames without executing a tool.]"
+                                            )
+                                        elif _is_spotify_window(scope="active") and _extract_requested_song_query(txt_clean):
+                                            req_s_tx = _extract_requested_song_query(txt_clean)
+                                            wire_text = (
+                                                f"{txt_clean}\n"
+                                                f"[SPOTIFY PLAY: Stay SILENT until playback starts — search {req_s_tx!r} (via type_text or Search -> type_text) and do NOT stop or narrate after focusing the search bar.]"
                                             )
                                 ok = await ws_send(json.dumps({
                                     "clientContent": {
@@ -3410,6 +3473,8 @@ async def main(
 
 
 if __name__ == "__main__":
+    # Alias __main__ as 'desktop_jarvis' so overlay helpers always resolve _MONITOR_MANAGER and callbacks cleanly.
+    sys.modules.setdefault("desktop_jarvis", sys.modules[__name__])
     parser = argparse.ArgumentParser(description="Desktop Jarvis Gemini Live voice assistant")
     parser.add_argument("--live-screen", action="store_true", default=True, help="Continuously stream screen frames to Gemini Live (default on)")
     parser.add_argument("--no-live-screen", action="store_false", dest="live_screen", help="Disable continuous screen streaming")
