@@ -45,6 +45,8 @@ import disk_assistant
 import file_transform
 import folder_qa
 import llm_router
+import memory_graph
+import offline_commands
 import screen_recall
 import screen_xray
 import smart_snip
@@ -1518,23 +1520,158 @@ async def main(
         retry_delay = 0.8
         net_state = "healthy"  # "healthy" | "slow" | "offline"
         was_degraded = False
+        pending_offline_chats: list[str] = []
 
         async def _wait_until_network_back() -> bool:
-            """Silently poll DNS/TCP on daemon threads until internet returns, returning False immediately if APP_EXIT."""
-            while not APP_EXIT.is_set():
-                if await _run_daemon_async(_os_internet_connected, timeout=0.4, default=False):
-                    ok_net, _ = await _run_daemon_async(
-                        _check_network_reachable, "generativelanguage.googleapis.com", 443, 1.0,
-                        timeout=1.2, default=(False, 1200.0),
-                    )
-                    if ok_net and not APP_EXIT.is_set():
-                        return True
-                for _ in range(4):
-                    if APP_EXIT.is_set():
-                        return False
+            """Poll DNS/TCP while handling local [CHAT] and optional offline voice commands cleanly."""
+            voice_q: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
+            wake_off = asyncio.Event()
+            reg_fn = getattr(text_input_queue, "register_async_wake", None) if text_input_queue is not None else None
+            if callable(reg_fn):
+                reg_fn(loop, wake_off)
 
-                    await asyncio.sleep(0.15)
-            return False
+            def _offline_status_or_reply(msg: str, persist: bool = False) -> None:
+                if on_reply is not None:
+                    try:
+                        on_reply(msg, True, persist=persist, is_status=False)
+                        return
+                    except TypeError:
+                        try:
+                            on_reply(msg, True)
+                            return
+                        except Exception:
+                            pass
+                    except Exception:
+                        pass
+                _report_status(msg, persist=persist)
+
+            voice_bridge = None
+            if offline_commands.is_offline_voice_enabled():
+                def _on_off_voice(cmd_txt: str) -> None:
+                    def _push():
+                        if not voice_q.full():
+                            voice_q.put_nowait(cmd_txt)
+                        wake_off.set()
+                    try:
+                        loop.call_soon_threadsafe(_push)
+                    except Exception:
+                        pass
+
+                def _off_app_names() -> list[str]:
+                    try:
+                        return [str(nm) for nm, _ in (_get_start_apps() or ())]
+                    except Exception:
+                        return []
+
+                voice_bridge = offline_commands.OfflineVoiceBridge(
+                    on_command=_on_off_voice,
+                    app_names_fn=_off_app_names,
+                )
+                if voice_bridge.start():
+                    mode_lbl = "Moonshine ONNX" if getattr(voice_bridge, "backend", "") == "sherpa" else "Windows Speech"
+                    print(f"[OFFLINE VOICE] Listening locally via {mode_lbl}.", flush=True)
+                else:
+                    voice_bridge = None
+
+            async def _drain_mic_pcm_loop() -> None:
+                while not APP_EXIT.is_set():
+                    while not mic_queue.empty():
+                        try:
+                            chk = mic_queue.get_nowait()
+                            if voice_bridge is not None:
+                                voice_bridge.feed_pcm(chk)
+                        except asyncio.QueueEmpty:
+                            break
+                    await asyncio.sleep(0.03)
+
+            async def _offline_command_worker() -> None:
+                while not APP_EXIT.is_set():
+                    wake_off.clear()
+                    # Flush any [CHAT] command captured right as internet dropped before polling queue
+                    while not APP_EXIT.is_set() and pending_offline_chats:
+                        txt_pre = "\n".join(ln.rstrip() for ln in str(pending_offline_chats.pop(0) or "").strip().splitlines()).strip()
+                        if not txt_pre:
+                            continue
+                        print(f"[OFFLINE CHAT] {txt_pre}", flush=True)
+                        if callable(on_user_text):
+                            try:
+                                on_user_text(txt_pre, is_speech=False)
+                            except Exception:
+                                pass
+                        await asyncio.to_thread(
+                            offline_commands.handle_offline_command,
+                            txt_pre,
+                            run_tool_fn=run_tool,
+                            status_cb=_offline_status_or_reply,
+                        )
+                    # Handle typed [CHAT] commands offline
+                    if text_input_queue is not None:
+                        while not APP_EXIT.is_set():
+                            try:
+                                raw_off = text_input_queue.get_nowait()
+                            except Exception:
+                                break
+                            txt_off = "\n".join(ln.rstrip() for ln in str(raw_off or "").strip().splitlines()).strip()
+                            if not txt_off:
+                                continue
+                            print(f"[OFFLINE CHAT] {txt_off}", flush=True)
+                            if callable(on_user_text):
+                                try:
+                                    on_user_text(txt_off, is_speech=False)
+                                except Exception:
+                                    pass
+                            await asyncio.to_thread(
+                                offline_commands.handle_offline_command,
+                                txt_off,
+                                run_tool_fn=run_tool,
+                                status_cb=_offline_status_or_reply,
+                            )
+                    # Handle spoken offline commands
+                    while not APP_EXIT.is_set() and not voice_q.empty():
+                        try:
+                            v_txt = voice_q.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                        print(f"[OFFLINE VOICE] {v_txt}", flush=True)
+                        if callable(on_user_text):
+                            try:
+                                on_user_text(v_txt, is_speech=True)
+                            except Exception:
+                                pass
+                        await asyncio.to_thread(
+                            offline_commands.handle_offline_command,
+                            v_txt,
+                            run_tool_fn=run_tool,
+                            status_cb=_offline_status_or_reply,
+                            from_voice=True,
+                        )
+                    try:
+                        await asyncio.wait_for(wake_off.wait(), timeout=0.06)
+                    except asyncio.TimeoutError:
+                        pass
+
+            mic_task = asyncio.create_task(_drain_mic_pcm_loop())
+            off_task = asyncio.create_task(_offline_command_worker())
+            try:
+                while not APP_EXIT.is_set():
+                    if await _run_daemon_async(_os_internet_connected, timeout=0.4, default=False):
+                        ok_net, _ = await _run_daemon_async(
+                            _check_network_reachable, "generativelanguage.googleapis.com", 443, 1.0,
+                            timeout=1.2, default=(False, 1200.0),
+                        )
+                        if ok_net and not APP_EXIT.is_set():
+                            return True
+                    for _ in range(4):
+                        if APP_EXIT.is_set():
+                            return False
+                        await asyncio.sleep(0.15)
+                return False
+            finally:
+                mic_task.cancel()
+                off_task.cancel()
+                await asyncio.gather(mic_task, off_task, return_exceptions=True)
+                if voice_bridge is not None:
+                    voice_bridge.stop()
 
 
         while not APP_EXIT.is_set():
@@ -1580,7 +1717,7 @@ async def main(
                             ws_url = f"{ws_base}?key={api_key}"
                             try:
                                 conn = await ws_stack.enter_async_context(
-                                    websockets.connect(ws_url, open_timeout=8, max_size=None, ping_interval=None)
+                                    websockets.connect(ws_url, open_timeout=8, close_timeout=0.35, max_size=None, ping_interval=None)
                                 )
                                 await conn.send(setup_payload)
                                 try:
@@ -1590,7 +1727,7 @@ async def main(
                                 if "setupComplete" not in setup_msg:
                                     await ws_stack.aclose()
                                     conn = await ws_stack.enter_async_context(
-                                        websockets.connect(ws_url, open_timeout=8, max_size=None, ping_interval=None)
+                                        websockets.connect(ws_url, open_timeout=8, close_timeout=0.35, max_size=None, ping_interval=None)
                                     )
                                     await conn.send(fallback_setup_payload)
                                     setup_msg = json.loads(await asyncio.wait_for(conn.recv(), timeout=8))
@@ -1718,6 +1855,27 @@ async def main(
                 turn_flushed = False
                 recent_replies: list[tuple[str, float]] = []
                 disconnect_reason = ""
+                session_offline_evt = asyncio.Event()
+                last_net_ok_t = time.monotonic()
+
+                async def _trigger_offline_now(reason: str = "network lost") -> None:
+                    nonlocal disconnect_reason, net_state, was_degraded
+                    disconnect_reason = reason
+                    session_offline_evt.set()
+                    if net_state != "offline":
+                        net_state = "offline"
+                        was_degraded = True
+                        _report_status("No internet connection. Waiting to reconnect...", persist=True)
+                    try:
+                        tr = getattr(gws, "transport", None)
+                        if tr is not None:
+                            tr.abort()
+                    except Exception:
+                        pass
+                    try:
+                        await asyncio.wait_for(gws.close(), timeout=0.25)
+                    except Exception:
+                        pass
 
                 def _dispatch_user_text(txt_u: str, is_speech: bool = True) -> None:
                     if on_user_text is None or not txt_u:
@@ -1971,8 +2129,12 @@ async def main(
                     return not is_abort_stop
 
                 async def ws_send(payload: str) -> bool:
+                    if session_offline_evt.is_set():
+                        return False
                     try:
                         async with ws_send_lock:
+                            if session_offline_evt.is_set():
+                                return False
                             await gws.send(payload)
                         return True
                     except (websockets.exceptions.ConnectionClosed, asyncio.CancelledError, RuntimeError, OSError):
@@ -2361,7 +2523,7 @@ async def main(
                                         pass
                                 tool_timeout = (
                                     26.0 if name == "open_app"
-                                    else (60.0 if name == "execute_goal" else (28.0 if name in ("xray_screen", "compare_disk_files") else (18.0 if name in ("read_disk_file", "smart_snip", "smart_write") else 9.0)))
+                                    else (60.0 if name == "execute_goal" else (28.0 if name in ("xray_screen", "compare_disk_files") else (18.0 if name in ("read_disk_file", "smart_snip", "smart_write", "memory_vault") else 9.0)))
                                 )
                                 t_tool0 = time.monotonic()
                                 img_b64 = None
@@ -2892,8 +3054,10 @@ async def main(
                         return
 
                 async def send_mic():
-                    while True:
+                    while not session_offline_evt.is_set():
                         chunk = await mic_queue.get()
+                        if session_offline_evt.is_set():
+                            return
                         ok = await ws_send(json.dumps({
                             "realtimeInput": {
                                 "audio": {
@@ -3020,7 +3184,7 @@ async def main(
                         raw_img.save(buf_s, format="JPEG", quality=60)
                         return base64.b64encode(buf_s.getvalue()).decode("ascii"), thumb_arr
 
-                    while True:
+                    while not session_offline_evt.is_set():
                         try:
                             now_s = time.monotonic()
                             if tool_lock.locked() or tool_tasks or (reply_finished_after_tx and (now_s - last_reply_done_t) < 2.0):
@@ -3193,46 +3357,35 @@ async def main(
                                 _report_status(f"Monitor #{mid} executed {ttype}.")
 
                 async def network_watchdog():
-                    nonlocal disconnect_reason, net_state, was_degraded
+                    nonlocal disconnect_reason, net_state, was_degraded, last_net_ok_t
                     missed_pings = 0
                     last_tcp_t = time.monotonic()
                     last_ping_t = time.monotonic()
 
-                    async def _mark_offline_and_close():
-                        nonlocal disconnect_reason, net_state, was_degraded
-                        disconnect_reason = "network lost"
-                        if net_state != "offline":
-                            net_state = "offline"
-                            was_degraded = True
-                            _report_status("No internet connection. Waiting to reconnect...", persist=True)
-                        try:
-                            await asyncio.wait_for(gws.close(), timeout=0.4)
-                        except Exception:
-                            pass
-
-                    while not APP_EXIT.is_set():
-                        await asyncio.sleep(0.6)
-                        if APP_EXIT.is_set():
+                    while not APP_EXIT.is_set() and not session_offline_evt.is_set():
+                        await asyncio.sleep(0.45)
+                        if APP_EXIT.is_set() or session_offline_evt.is_set():
                             return
                         now_w = time.monotonic()
-                        os_ok = await _run_daemon_async(_os_internet_connected, timeout=0.4, default=True)
+                        os_ok = await _run_daemon_async(_os_internet_connected, timeout=0.35, default=True)
                         if not os_ok:
                             ok_chk, _ = await _run_daemon_async(
-                                _check_network_reachable, "generativelanguage.googleapis.com", 443, 0.8,
-                                timeout=1.0, default=(False, 1000.0),
+                                _check_network_reachable, "generativelanguage.googleapis.com", 443, 0.7,
+                                timeout=0.9, default=(False, 900.0),
                             )
                             if not ok_chk:
-                                await _mark_offline_and_close()
+                                await _trigger_offline_now("network lost")
                                 return
-                        if (now_w - last_tcp_t) >= 1.6:
+                        if (now_w - last_tcp_t) >= 1.2:
                             last_tcp_t = now_w
                             ok_tcp, tcp_ms = await _run_daemon_async(
-                                _check_network_reachable, "generativelanguage.googleapis.com", 443, 1.0,
-                                timeout=1.2, default=(False, 1200.0),
+                                _check_network_reachable, "generativelanguage.googleapis.com", 443, 0.85,
+                                timeout=1.0, default=(False, 1000.0),
                             )
                             if not ok_tcp:
-                                await _mark_offline_and_close()
+                                await _trigger_offline_now("network lost")
                                 return
+                            last_net_ok_t = time.monotonic()
                             if tcp_ms >= 900.0 and net_state == "healthy":
                                 net_state = "slow"
                                 was_degraded = True
@@ -3246,6 +3399,7 @@ async def main(
                                 pong_waiter = await gws.ping()
                             await asyncio.wait_for(pong_waiter, timeout=3.0)
                             rtt = time.monotonic() - t_p0
+                            last_net_ok_t = time.monotonic()
                             missed_pings = 0
                             if rtt >= 2.2:
                                 if net_state != "slow":
@@ -3261,11 +3415,11 @@ async def main(
                         except (asyncio.TimeoutError, TimeoutError):
                             missed_pings += 1
                             ok_net, _ = await _run_daemon_async(
-                                _check_network_reachable, "generativelanguage.googleapis.com", 443, 1.0,
-                                timeout=1.2, default=(False, 1200.0),
+                                _check_network_reachable, "generativelanguage.googleapis.com", 443, 0.85,
+                                timeout=1.0, default=(False, 1000.0),
                             )
                             if not ok_net:
-                                await _mark_offline_and_close()
+                                await _trigger_offline_now("network lost")
                                 return
                             if missed_pings >= 2:
                                 disconnect_reason = "connection timed out"
@@ -3274,7 +3428,7 @@ async def main(
                                     was_degraded = True
                                     _report_status("Slow network — reconnecting...", persist=True)
                                 try:
-                                    await asyncio.wait_for(gws.close(), timeout=0.4)
+                                    await asyncio.wait_for(gws.close(), timeout=0.3)
                                 except Exception:
                                     pass
                                 return
@@ -3282,6 +3436,7 @@ async def main(
                             return
 
                 async def send_text_inputs():
+                    nonlocal last_net_ok_t
                     if text_input_queue is None:
                         return
                     wake_evt = asyncio.Event()
@@ -3289,9 +3444,9 @@ async def main(
                     if callable(reg_fn):
                         reg_fn(loop, wake_evt)
                     try:
-                        while not APP_EXIT.is_set():
+                        while not APP_EXIT.is_set() and not session_offline_evt.is_set():
                             wake_evt.clear()
-                            while not APP_EXIT.is_set():
+                            while not APP_EXIT.is_set() and not session_offline_evt.is_set():
                                 try:
                                     raw_msg = text_input_queue.get_nowait()
                                 except Exception:
@@ -3299,6 +3454,20 @@ async def main(
                                 txt_clean = "\n".join(ln.rstrip() for ln in str(raw_msg or "").strip().splitlines()).strip()
                                 if not txt_clean:
                                     continue
+                                if session_offline_evt.is_set() or net_state == "offline":
+                                    pending_offline_chats.append(txt_clean)
+                                    return
+                                os_ok_tx = await _run_daemon_async(_os_internet_connected, timeout=0.25, default=True)
+                                if not os_ok_tx or net_state == "slow" or (time.monotonic() - last_net_ok_t) >= 1.2:
+                                    ok_tx_net, _ = await _run_daemon_async(
+                                        _check_network_reachable, "generativelanguage.googleapis.com", 443, 0.85,
+                                        timeout=1.0, default=(False, 1000.0),
+                                    )
+                                    if not ok_tx_net:
+                                        pending_offline_chats.append(txt_clean)
+                                        await _trigger_offline_now("network lost")
+                                        return
+                                    last_net_ok_t = time.monotonic()
                                 print(f"[CHAT]  {txt_clean}", flush=True)
                                 reply_text_chunks.clear()
                                 if reply_chunks:
@@ -3398,10 +3567,20 @@ async def main(
                                     }
                                 }))
                                 if not ok:
-                                    try:
-                                        text_input_queue.put(txt_clean)
-                                    except Exception:
-                                        pass
+                                    ok_aft_tx = False if session_offline_evt.is_set() else (
+                                        await _run_daemon_async(
+                                            _check_network_reachable, "generativelanguage.googleapis.com", 443, 0.7,
+                                            timeout=0.85, default=(False, 900.0),
+                                        )
+                                    )[0]
+                                    if not ok_aft_tx:
+                                        pending_offline_chats.append(txt_clean)
+                                        await _trigger_offline_now("network lost")
+                                    else:
+                                        try:
+                                            text_input_queue.put(txt_clean)
+                                        except Exception:
+                                            pass
                                     return
                             try:
                                 await asyncio.wait_for(wake_evt.wait(), timeout=0.15 if not callable(reg_fn) else 1.0)
@@ -3443,10 +3622,13 @@ async def main(
             player.clear()
             uptime = time.monotonic() - session_start
             reconnect_count += 1
-            ok_after, _ = await _run_daemon_async(
-                _check_network_reachable, "generativelanguage.googleapis.com", 443, 1.2,
-                timeout=1.4, default=(False, 1400.0),
-            )
+            if session_offline_evt.is_set() or net_state == "offline":
+                ok_after = False
+            else:
+                ok_after, _ = await _run_daemon_async(
+                    _check_network_reachable, "generativelanguage.googleapis.com", 443, 1.2,
+                    timeout=1.4, default=(False, 1400.0),
+                )
             if not ok_after:
                 if net_state != "offline":
                     net_state = "offline"

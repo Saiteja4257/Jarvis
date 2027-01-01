@@ -167,6 +167,8 @@ MODEL_ENV_DEFAULTS: dict[str, str] = {
     "DISK_IMAGE_PROVIDER": "",
     "FOLDER_QA_PROVIDER": "",
     "SMART_WRITER_PROVIDER": "auto",
+    "MEMORY_GRAPH_PROVIDER": "auto",
+    "OFFLINE_VOICE": "1",
     "GROQ_CODE_MODEL": "llama-3.3-70b-versatile",
 }
 

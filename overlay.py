@@ -1409,6 +1409,20 @@ _FEATURES_CATALOG = [
             "Polishes Gmail, LinkedIn & Slack drafts or Tenglish notes and pastes clean LeetCode/IDE code via Ctrl+V.",
         ],
     ),
+    (
+        "MEMORY VAULT",
+        "Long-Term Personal Memory Graph",
+        [
+            "Saves & recalls dates, balances, IDs, and commitments locally in memory.json using 256-dim vectors.",
+        ],
+    ),
+    (
+        "OFFLINE (DEV)",
+        "Offline Fallback Mode (Under Development)",
+        [
+            "Handles local [CHAT] app, file, Wi-Fi/volume & memory commands without internet; local voice STT is in progress.",
+        ],
+    ),
 ]
 
 _VOICE_EXAMPLES = [
@@ -1419,6 +1433,8 @@ _VOICE_EXAMPLES = [
     ("Chats & Files", '"Send resume to Shashank"  •  "Read PAN number without opening"  •  "Send this QR to my number"'),
     ("Multi-Doc Q&A", '"Compare Verisk_resume.pdf and verisk_updated.pdf"  •  "Where is PAN mentioned in Downloads?"'),
     ("Smart Writer", '"Rewrite this Gmail box concisely & politely"  •  "Solve this LeetCode in Python"'),
+    ("Memory Vault", '"Remember Rohit owes me 500"  •  "Who owes me money?"  •  "Forget dinner money"'),
+    ("Offline (Dev)", 'Chat: "Open PowerPoint"  •  "Open Verisk PDF"  •  "Battery"  •  Voice (Dev): "Open Notepad"'),
     ("Time-Machine", '"What error did I see 15 min ago?"  •  "Pull back up that GitHub repo"'),
     ("Screen X-Ray", '"Check if this laptop price is good"  •  "Find that GitHub tool in this video"  •  "Open the Flipkart deal"'),
     ("File Studio", '"Compress resume under 1 MB and send"  •  "Convert PAN PNG to JPG under 200 KB"'),
@@ -2245,6 +2261,16 @@ _FEATURES_BENTO: tuple[tuple[str, tuple[int, int, int], str, str, str, tuple[str
         "Rewrites scrolled Gmail/LinkedIn/Slack drafts, Tenglish notes & LeetCode solutions via Ctrl+V.",
         ("Full Draft Read", "Tenglish->Prose", "LeetCode Paste"),
     ),
+    (
+        "router", _CG_RGB["emerald"], "MEMORY VAULT", "Personal Memory Graph",
+        "Remembers & recalls commitments, IDs, dates & balances locally in memory.json (256-dim vectors).",
+        ("Save & Recall", "Settle / Forget", "No Secrets Saved"),
+    ),
+    (
+        "system", _CG_RGB["amber"], "OFFLINE (DEV)", "Offline Mode (Under Development)",
+        "Runs [CHAT] app, file, Wi-Fi/volume & memory actions offline; Moonshine local voice is in dev.",
+        ("[CHAT] Works", "Local Files", "Voice In Dev"),
+    ),
 )
 
 _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...] = (
@@ -2255,6 +2281,8 @@ _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...]
     ("chat_files", _CG_RGB["teal"], "Chats & File Reader", ('"Send resume to Shashank"', '"Send this QR to my number"', '"Read PAN number without opening"')),
     ("docs_qa", _CG_RGB["blue"], "Multi-Doc Compare & Q&A", ('"Compare Verisk_resume.pdf and verisk_updated.pdf"', '"Check where PAN is in Downloads"')),
     ("writer", _CG_RGB["violet"], "Smart Writer & Code Paste", ('"Rewrite this Gmail box concisely & politely"', '"Turn into a recruiter DM"', '"Solve this LeetCode in Python"')),
+    ("router", _CG_RGB["emerald"], "Personal Memory Vault", ('"Remember Rohit owes me 500"', '"Who owes me money?"', '"Rohit paid back"', '"Forget dinner money"')),
+    ("system", _CG_RGB["amber"], "Offline Fallback (Under Dev)", ('Chat: "Open PowerPoint"', 'Chat: "Open Verisk PDF"', 'Chat: "Battery"', 'Voice (Dev): "Open Notepad"')),
     ("recall", _CG_RGB["blue"], "Visual Time-Machine", ('"What error did I see 15 min ago?"', '"What was that Amazon price?"', '"Pull back up that GitHub repo"')),
     ("xray", _CG_RGB["teal"], "Live Screen X-Ray", ('"Check if this laptop price is good"', '"Compare on Flipkart and Amazon"', '"Find that GitHub tool in this video"')),
     ("transform", _CG_RGB["emerald"], "Offline File Studio", ('"Compress Verisk PDF under 1 MB"', '"Convert PAN PNG to JPG under 200 KB"', '"Extract pages 1-2"')),
@@ -4196,7 +4224,9 @@ class _DesktopWorkspacePanel:
                 f"Code: {mcfg.get('GROQ_CODE_MODEL', 'llama-3.3-70b-versatile')}\n"
                 f"Providers — X-Ray: {mcfg.get('SCREEN_XRAY_PROVIDER', 'auto')}  •  "
                 f"Writer: {mcfg.get('SMART_WRITER_PROVIDER', 'auto')}  •  "
-                f"Helpers: {mcfg.get('LLM_HELPER_PROVIDER', 'gemini')}"
+                f"Memory: {mcfg.get('MEMORY_GRAPH_PROVIDER', 'auto')}  •  "
+                f"Helpers: {mcfg.get('LLM_HELPER_PROVIDER', 'gemini')}  •  "
+                f"Offline Voice (Dev): {'On' if str(mcfg.get('OFFLINE_VOICE', '1')).strip() not in ('0', 'false', 'no', 'off') else 'Off'}"
             ) if mcfg else live_m
             rows = [
                 ("Live Model", live_m),

@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     import disk_assistant
     import file_transform
     import folder_qa
+    import memory_graph
     import os
     import pyautogui
     import re
@@ -978,6 +979,21 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 gemini_models=models_sw,
                 status_cb=_report_status,
                 cancel_fn=lambda: bool(APP_EXIT.is_set() or TURN_ABORT.is_set()),
+            ),
+            None,
+        )
+    if name == "memory_vault":
+        try:
+            keys_mv = load_gemini_keys()
+        except Exception:
+            keys_mv = []
+        models_mv = list(dict.fromkeys([_fast_model(), _planner_model()]))
+        return (
+            memory_graph.run_memory_vault(
+                args,
+                gemini_keys=keys_mv,
+                gemini_models=models_mv,
+                status_cb=_report_status,
             ),
             None,
         )

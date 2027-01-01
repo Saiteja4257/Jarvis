@@ -23,6 +23,8 @@ hiddenimports = [
     "file_transform",
     "folder_qa",
     "llm_router",
+    "memory_graph",
+    "offline_commands",
     "pypdf",
     "screen_recall",
     "screen_xray",
@@ -78,6 +80,22 @@ uia_datas, uia_bins, uia_hidden = collect_all("uiautomation")
 datas += uia_datas
 binaries += uia_bins
 hiddenimports += uia_hidden
+
+# Collect sherpa-onnx ONNX runtime binaries (excluding C/C++ dev headers and static .lib files)
+try:
+    sh_datas, sh_bins, sh_hidden = collect_all("sherpa_onnx")
+    datas += [
+        entry for entry in sh_datas
+        if "\\include\\" not in entry[0].replace("/", "\\").lower()
+        and not entry[0].lower().endswith((".lib", ".h", ".hpp"))
+    ]
+    binaries += [
+        entry for entry in sh_bins
+        if not entry[0].lower().endswith(".lib")
+    ]
+    hiddenimports += sh_hidden
+except Exception:
+    pass
 
 # Collect comtypes & generated Windows COM bindings (excluding test suite)
 hiddenimports += [m for m in collect_submodules("comtypes") if not m.startswith("comtypes.test")]

@@ -807,6 +807,32 @@ TOOLS = [
                 },
             },
             {
+                "name": "memory_vault",
+                "description": (
+                    "Long-Term Personal Memory Graph (%APPDATA%\\Jarvis-Beta\\memory.json indexed with 256-dim Gemini embeddings): "
+                    "Use ONLY when the user explicitly asks you to remember/save a personal fact, ID, date, or commitment ('Remember my bike insurance renews Oct 14', 'Remember Rohit owes me 1200'), "
+                    "recall a previously saved fact ('Who owes me money?', 'When does my bike insurance renew?', 'What is Shashank UPI?'), "
+                    "update/settle a fact ('Rohit paid back', 'Mark settled'), list saved facts/upcoming due dates, or forget a saved item. "
+                    "Never store passwords, OTPs, PINs, CVVs, or API keys. Use recall_screen_history for recent screen captures and read_disk_file for local files."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: 'save', 'recall', 'update', 'forget', 'list'."},
+                        "text": {"type": "STRING", "description": "Fact(s) to remember when action='save', or updated wording when action='update'."},
+                        "query": {"type": "STRING", "description": "Natural-language search query for action='recall', 'update', or 'forget'."},
+                        "status": {"type": "STRING", "description": "Optional status update for action='update': 'active', 'settled', or 'archived'."},
+                        "category": {"type": "STRING", "description": "Optional filter for action='list': 'finance', 'schedule', 'contact', 'id', 'preference', 'personal'."},
+                        "subject": {"type": "STRING", "description": "Optional person/topic filter for action='list' or 'update'."},
+                        "upcoming_days": {"type": "INTEGER", "description": "Optional filter for action='list' returning active items due within N days."},
+                        "include_settled": {"type": "BOOLEAN", "description": "Set True to include settled items in recall/list."},
+                        "clear_all": {"type": "BOOLEAN", "description": "Only with action='forget' and confirm=True when user explicitly confirms clearing all memories."},
+                        "confirm": {"type": "BOOLEAN", "description": "Confirmation flag required when clear_all=True."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
                 "name": "quit_jarvis",
                 "description": (
                     "Terminate and close Jarvis completely when the user asks you to quit, exit, shut down, or terminate yourself."
@@ -844,6 +870,7 @@ SYSTEM_INSTRUCTION = (
     "13. IN-MEMORY FILE SHRINKER, CONVERTER & INSTANT UPLOAD: Whenever the user asks to compress/shrink a file under a size limit ('under 200 KB', 'under 1 MB'), convert formats ('PNG to JPG', 'JPG to PDF', 'image to PNG'), extract PDF pages ('pages 1-2'), or compress/convert AND immediately upload or send it ('Compress my Verisk resume under 1 MB and send it to Shashank', 'Convert my PAN PNG into a JPG under 200 KB and upload it here'), ALWAYS call `transform_and_send_file(...)` directly in ONE step — NEVER open external websites, Paint, or Photoshop.\n"
     "14. LIVE SCREEN X-RAY (LIVE PRICE / DEAL / REPO LOOKUP WITHOUT TAB SWITCHING): Whenever the user asks to compare a price/deal online ('Is this laptop price good?', 'Check Flipkart price for this'), identify a product/tool shown on screen, or find a GitHub repo/library shown in a video/post WITHOUT leaving the current tab, ALWAYS call `xray_screen(query=...)` directly (use `see_screen` only to inspect/click local UI, and `recall_screen_history` only for past screens). Answer briefly from `summary`, and if the user next asks to open one of those deals/repos, call `open_app(name=url)` using the returned `top_url` or `sources`.\n"
     "15. SMART WRITER & CLEAN CODE PASTER (NEVER BREAK VERBATIM DICTATION): Keep `type_text` strictly for normal verbatim chat replies/Tenglish (Rule #7) and short form inputs. ONLY when the user asks to rewrite, polish, rephrase, fix grammar, adjust tone ('concise', 'polite', 'formal'), turn rough notes/Tenglish into a polished email/LinkedIn DM/Slack post, rewrite clipboard text, OR solve/write/fix multi-line code in LeetCode/VS Code/editors cleanly without bracket duplication, call `smart_write(...)` directly! Pass `source='focused'` whenever editing text or code ALREADY inside the active box/editor, `source='clipboard'` when rewriting copied text, `include_screen=true` + `mode='code'` when solving a visible LeetCode/coding problem on screen, and `destination='clipboard'` whenever asked to keep/copy to clipboard.\n"
+    "16. LONG-TERM PERSONAL MEMORY GRAPH (EXPLICIT REMEMBER / RECALL ONLY): Whenever the user explicitly asks you to remember or save a personal fact, commitment, date, amount, or non-secret ID ('Remember my bike insurance renews Oct 14', 'Rohit owes me 1200'), call `memory_vault(action='save', text=...)`. Whenever they ask about something they previously told you to remember ('Who owes me money?', 'When is my bike insurance due?', 'What is my college roll number?'), call `memory_vault(action='recall', query=...)`. For settling/updating ('Rohit paid me back'), call `memory_vault(action='update', query=..., status='settled')`, and for forgetting call `memory_vault(action='forget', query=...)`. NEVER silently save passwords/OTPs/PINs/API keys or casual chat noise.\n"
     "Never guess or fabricate anything you cannot clearly see or read."
 )
 
