@@ -1,6 +1,6 @@
 # Jarvis-Beta (Desktop Jarvis)
 
-A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
+A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, Multi-Doc Cross-Compare Q&A (`pypdf`), a Context-Aware Tone Rewriter & Clean Code/LeetCode Paster, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
 
 ---
 
@@ -15,7 +15,7 @@ A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`g
 - **Click-Through Top-Bar Mascot:** Per-pixel alpha layered window (`UpdateLayeredWindow` + `WS_EX_NOACTIVATE`) with 4×-supersampled rendering, edge-aware bar expansion (left/center/right), spring bounce, blinking eyes, smooth letter-by-letter floating captions, mic mute, speaker mute (captions-only by default), live-screen toggle, numbered interactive file chooser overlay, and spherical implosion exit animation.
 - **Mascot Menu UI (`≡` Button):** 4×-AA matte charcoal interface with smooth single-window slide+fade transitions, spring scrolling, and 5 tabs:
   - **How to Use** — quick start guide & control overview
-  - **Features** — 12 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, and Per-App Audio Mixer
+  - **Features** — 14 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, Per-App Audio Mixer, Multi-Doc Q&A, and Smart Writer
   - **Voice & Shortcuts** — spoken examples across all capabilities & keyboard shortcut reference
   - **Settings** — live customization without hand-editing `.env`
   - **About** — active model, voice, FPS, speed, accent, key count, and config paths
@@ -72,6 +72,14 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 - **Direct Windows Core Audio Control (`app_audio`):** Uses Windows Core Audio COM (`IAudioSessionManager2` / `ISimpleAudioVolume` via bundled `comtypes`) to adjust volume (`set`, `up`, `down`), `mute`, `unmute`, `toggle_mute`, or list active per-app audio sessions (Spotify, Chrome, Discord, VLC, Edge, Teams, Zoom, etc.) without changing master Windows volume or opening Mixer UI.
 - **Background Ducking (`duck_others`):** Lowers all other active audio sessions cleanly (default `duck_to=20%`) while keeping your target app clear, plus idle playback-aware media routing (`"stop it"` routes to Pause when media is playing).
 
+### 13. Multi-Doc Cross-Compare Q&A (`folder_qa.py`)
+- **Side-by-Side Document Comparison (`compare_disk_files`):** Pairs `disk_assistant.py` search with local `pypdf` PDF text extraction, local OCR fallback, and `llm_router.py` (`FOLDER_QA_PROVIDER`) to diff or compare 2+ resumes, PDFs, Word docs, spreadsheets, or notes without opening any viewer windows.
+- **Cross-Folder Q&A:** Searches across multiple files in a folder (*"Across my PDFs in Downloads, check where my joining date or PAN is mentioned"*) with fast structured extraction and line-level diff summaries.
+
+### 14. Context-Aware Smart Writer & Clean Code Paster (`smart_writer.py`)
+- **Full-Draft Reading Across Scrolled Boxes (`smart_write`):** Uses Windows UIA (`ValuePattern` / `TextPattern`) and verified `Ctrl+A` -> `Ctrl+C` rich-editor reading (`GetClipboardSequenceNumber`) to read entire drafts in Gmail, LinkedIn DMs, Slack, Teams, or Monaco/VS Code (even lines scrolled off-screen), while preserving Gmail reply threads (`On ... wrote:`) cleanly.
+- **Prose, Tenglish Polish & LeetCode/IDE Paste:** Converts rough voice/Tenglish notes into concise, polite, or formal messages via Groq (`SMART_WRITER_PROVIDER`, ~0.4s) and supports `mode='code'` (`GROQ_CODE_MODEL`, default `llama-3.3-70b-versatile` + optional screen capture for visible LeetCode problems) pasted atomically via `CF_UNICODETEXT` + `Ctrl+V` with markdown fences stripped and zero bracket duplication or indent drift, while keeping `type_text` verbatim dictation untouched.
+
 ---
 
 ## Project Structure
@@ -79,7 +87,7 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 | File | Purpose |
 | :--- | :--- |
 | `desktop_jarvis.py` | Main Gemini Live runtime, audio WSOLA playback, turn guards, tool queue, and live screen streaming hook |
-| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 29 `TOOLS` declarations |
+| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 31 `TOOLS` declarations |
 | `jarvis_vision.py` | Multi-layer Windows UIA tree walker, persistent `Windows.Media.Ocr` worker, canvas seat-grid annotation, and SoM badges |
 | `jarvis_apps.py` | Start Menu/PWA cache, window management, browser tab control, chooser overlay emission, and HUD status callbacks |
 | `jarvis_media.py` | Media playback verification, WebView2 focus bridge helpers, volume/slider control, and fullscreen state verification |
@@ -89,7 +97,9 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 | `file_transform.py` | Offline Pillow + Windows WinRT PDF size-budget compressor, format converter, page extractor, and transform deduplication cache |
 | `screen_recall.py` | 60-minute deduped Visual Time-Machine ring buffer, URL/privacy tracker, lazy OCR, and multimodal recall/reopen |
 | `screen_xray.py` | Live Screen X-Ray (`xray_screen`) for price/deal/repo web lookup via Groq (`browser_search` + vision) with automatic Gemini `google_search` fallback |
-| `llm_router.py` | Live `.env`-hot-reloaded router (`gemini` / `groq` / `auto`) for WhatsApp replies, extractors, visual monitors, screen recall, and disk images |
+| `folder_qa.py` | Multi-doc `compare_disk_files` Q&A & side-by-side comparison (`pypdf` + local OCR + Groq/Gemini router) without opening viewers |
+| `smart_writer.py` | Context-aware prose/Tenglish tone rewriter, scrolled-draft reader & atomic LeetCode/IDE code paster (`smart_write`) |
+| `llm_router.py` | Live `.env`-hot-reloaded router (`gemini` / `groq` / `auto`) for WhatsApp replies, extractors, visual monitors, screen recall, disk images, doc Q&A, and smart writer |
 | `smart_snip.py` | Targeted thumbnail, card, QR code, modal, and `[x1, y1, x2, y2]` screen cropper with UIA/OCR pairing and dual clipboard export |
 | `audio_mixer.py` | Per-application Windows Core Audio mixer (`list`, `set`, `up`, `down`, `mute`, `unmute`, `duck_others`) via `comtypes` |
 | `system_controls.py` | Direct Windows controls (brightness, battery, CPU/RAM, Wi-Fi, Bluetooth, Dark Mode, Lock PC, and PNG screenshot capture) |
@@ -116,6 +126,7 @@ pip install -r requirements.txt
 
 Packages in `requirements.txt`:
 - `Pillow>=9.1`
+- `pypdf>=4.0`
 - `PyAutoGUI`
 - `sounddevice`
 - `uiautomation`
@@ -124,7 +135,7 @@ Packages in `requirements.txt`:
 - `pycaw==20260927`
 - `psutil>=7`
 
-*(Note: Python 3.10+ stdlib + Pillow + Windows WinRT powers all PDF rendering/compression cleanly with zero extra PDF dependencies; installing optional `pypdf` preserves selectable vector text when extracting PDF pages without rasterizing.)*
+*(Note: `pypdf` accelerates vector PDF text extraction and cross-doc comparison cleanly alongside Pillow + Windows WinRT `Windows.Data.Pdf.PdfDocument`.)*
 
 ### 3. Configure API Keys
 Launch `Jarvis.pyw` / `Jarvis-Beta.exe` to use the graphical API key setup dialog, or create a `.env` file in the repository root (git-ignored):
@@ -142,9 +153,10 @@ Optional environment variables (voice, FPS, spoken speed, startup toggles, accen
 - `GEMINI_EMBEDDING_MODEL` (default: `gemini-embedding-001`)
 - `GEMINI_LIVE_VOICE` (default: `Aoede`)
 - `DESKTOP_PLANNER_MODEL` (default: `gemini-3.5-flash`)
-- `GROQ_SEARCH_MODEL` / `GROQ_VISION_MODEL` / `GROQ_FAST_MODEL` / `GROQ_REASONING_EFFORT` (defaults: `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `llama-3.1-8b-instant`, `low`)
+- `GROQ_SEARCH_MODEL` / `GROQ_VISION_MODEL` / `GROQ_FAST_MODEL` / `GROQ_CODE_MODEL` / `GROQ_REASONING_EFFORT` (defaults: `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `llama-3.1-8b-instant`, `llama-3.3-70b-versatile`, `low`)
 - `SCREEN_XRAY_PROVIDER` (default: `auto` — `groq` | `gemini` | `auto`)
-- `LLM_HELPER_PROVIDER` (default: `gemini` — master switch for `WA_REPLY_PROVIDER`, `WA_EXTRACT_PROVIDER`, `VISUAL_MONITOR_PROVIDER`, `SCREEN_RECALL_PROVIDER`, and `DISK_IMAGE_PROVIDER`)
+- `SMART_WRITER_PROVIDER` (default: `auto` — `groq` | `gemini` | `auto`)
+- `LLM_HELPER_PROVIDER` (default: `gemini` — master switch for `WA_REPLY_PROVIDER`, `WA_EXTRACT_PROVIDER`, `VISUAL_MONITOR_PROVIDER`, `SCREEN_RECALL_PROVIDER`, `DISK_IMAGE_PROVIDER`, and `FOLDER_QA_PROVIDER`)
 - `JARVIS_RECALL_RETENTION_SECS` / `JARVIS_RECALL_MAX_RAM_MB` / `JARVIS_RECALL_MAX_ENTRIES` / `JARVIS_RECALL_POLL_SECS` (Visual Time-Machine limits; defaults: `3600`s, `18` MB, `240` frames, `2.5`s)
 
 ---
@@ -180,7 +192,7 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 ## Built-in Tools
 
-`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `execute_goal`, and `quit_jarvis`.
+`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `compare_disk_files`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `smart_write`, `execute_goal`, and `quit_jarvis`.
 
 ---
 
@@ -188,5 +200,5 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 - **Voice Exit & Interrupt:** Say *"Stop"* to abort remaining queued actions immediately, *"Stop monitors"* to stop background rules, or *"Terminate yourself"* / *"Quit Jarvis"* (`quit_jarvis`) to exit cleanly.
 - **Mouse Failsafe:** Slam the mouse cursor to the top-left corner of the screen (`pyautogui.FAILSAFE = True`).
-- **Downloads & Privacy Protections:** `organize_downloads` never moves files without an explicit preview + confirmation step; `transform_and_send_file` never overwrites source files; `screen_recall` excludes Lock Screen, password vaults, and Incognito/InPrivate windows; and secret/key files (`.env`, `.pem`, `.key`, `.pfx`, `id_rsa`, etc.) are blocked from disk search, opening, transformation, or sharing.
+- **Downloads & Privacy Protections:** `organize_downloads` never moves files without an explicit preview + confirmation step; `transform_and_send_file` never overwrites source files; `screen_recall` excludes Lock Screen, password vaults, and Incognito/InPrivate windows; `smart_write` verifies editable focus before reading/replacing and falls back to clipboard safely without auto-sending/submitting; and secret/key files (`.env`, `.pem`, `.key`, `.pfx`, `id_rsa`, etc.) are blocked from disk search, Q&A, transformation, or sharing.
 - **Keyboard Interrupt:** Press `Ctrl+C` in the terminal or click `✕` / `Quit Jarvis` in the mascot menu.

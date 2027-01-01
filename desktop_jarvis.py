@@ -43,10 +43,12 @@ import jarvis_config
 import audio_mixer
 import disk_assistant
 import file_transform
+import folder_qa
 import llm_router
 import screen_recall
 import screen_xray
 import smart_snip
+import smart_writer
 import system_controls
 
 jarvis_config.apply_env_defaults()
@@ -2359,7 +2361,7 @@ async def main(
                                         pass
                                 tool_timeout = (
                                     26.0 if name == "open_app"
-                                    else (60.0 if name == "execute_goal" else (28.0 if name == "xray_screen" else (18.0 if name in ("read_disk_file", "smart_snip") else 9.0)))
+                                    else (60.0 if name == "execute_goal" else (28.0 if name in ("xray_screen", "compare_disk_files") else (18.0 if name in ("read_disk_file", "smart_snip", "smart_write") else 9.0)))
                                 )
                                 t_tool0 = time.monotonic()
                                 img_b64 = None

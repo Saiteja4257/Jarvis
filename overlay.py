@@ -1395,6 +1395,20 @@ _FEATURES_CATALOG = [
             "Sets, steps, mutes, or ducks background audio per app (Spotify, Chrome, Discord) via Core Audio.",
         ],
     ),
+    (
+        "DOCS Q&A",
+        "Multi-Doc Cross-Compare Q&A",
+        [
+            "Compares 2+ PDFs, resumes, or folders side-by-side via pypdf without opening viewer windows.",
+        ],
+    ),
+    (
+        "SMART WRITER",
+        "Tone Rewriter & Clean Code Paster",
+        [
+            "Polishes Gmail, LinkedIn & Slack drafts or Tenglish notes and pastes clean LeetCode/IDE code via Ctrl+V.",
+        ],
+    ),
 ]
 
 _VOICE_EXAMPLES = [
@@ -1403,6 +1417,8 @@ _VOICE_EXAMPLES = [
     ("App Audio", '"Set Spotify volume to 50%"  •  "Duck other apps for Discord"  •  "Mute Chrome"'),
     ("Smart Snip", '"Crop the YouTube thumbnail"  •  "Snip only this QR code"  •  "Send cropped popup to Shashank"'),
     ("Chats & Files", '"Send resume to Shashank"  •  "Read PAN number without opening"  •  "Send this QR to my number"'),
+    ("Multi-Doc Q&A", '"Compare Verisk_resume.pdf and verisk_updated.pdf"  •  "Where is PAN mentioned in Downloads?"'),
+    ("Smart Writer", '"Rewrite this Gmail box concisely & politely"  •  "Solve this LeetCode in Python"'),
     ("Time-Machine", '"What error did I see 15 min ago?"  •  "Pull back up that GitHub repo"'),
     ("Screen X-Ray", '"Check if this laptop price is good"  •  "Find that GitHub tool in this video"  •  "Open the Flipkart deal"'),
     ("File Studio", '"Compress resume under 1 MB and send"  •  "Convert PAN PNG to JPG under 200 KB"'),
@@ -2092,6 +2108,18 @@ def _cg_emblem_icon(kind: str, box_px: int, tint_rgb: tuple[int, int, int]) -> I
             d.line((sx, sy, sx + dx, sy), fill=col, width=w)
             d.line((sx, sy, sx, sy + dy), fill=col, width=w)
         d.rounded_rectangle((S * 0.35, S * 0.37, S * 0.65, S * 0.63), radius=S * 0.04, fill=(*tint_rgb, 95), outline=col, width=max(2, w - 1))
+    elif kind == "docs_qa":
+        d.rounded_rectangle((S * 0.21, S * 0.23, S * 0.54, S * 0.66), radius=S * 0.05, outline=col, width=w)
+        d.rounded_rectangle((S * 0.45, S * 0.33, S * 0.79, S * 0.77), radius=S * 0.05, fill=(*tint_rgb, 90), outline=col, width=w)
+        d.line((S * 0.30, S * 0.38, S * 0.45, S * 0.38), fill=col, width=max(2, w - 1))
+        d.line((S * 0.53, S * 0.48, S * 0.71, S * 0.48), fill=col, width=max(2, w - 1))
+        d.line((S * 0.53, S * 0.59, S * 0.67, S * 0.59), fill=col, width=max(2, w - 1))
+    elif kind == "writer":
+        d.line((S * 0.26, S * 0.72, S * 0.66, S * 0.32), fill=col, width=max(w + 1, round(w * 1.25)))
+        d.polygon([(S * 0.24, S * 0.74), (S * 0.36, S * 0.71), (S * 0.27, S * 0.62)], fill=col)
+        d.line((S * 0.60, S * 0.26, S * 0.74, S * 0.40), fill=col, width=w)
+        d.line((S * 0.50, S * 0.25, S * 0.50, S * 0.37), fill=col, width=max(2, w - 1))
+        d.line((S * 0.44, S * 0.31, S * 0.56, S * 0.31), fill=col, width=max(2, w - 1))
 
     out = im.resize((box_px, box_px), Image.Resampling.LANCZOS)
     _CG_ICON_CACHE[key] = out
@@ -2194,7 +2222,7 @@ _FEATURES_BENTO: tuple[tuple[str, tuple[int, int, int], str, str, str, tuple[str
     ),
     (
         "router", _CG_RGB["violet"], "AI ROUTER", "Hybrid Groq & Gemini (.env)",
-        "Toggles X-Ray, WhatsApp replies, Visual Monitors, Recall & image reader live via .env.",
+        "Toggles X-Ray, WhatsApp replies, Monitors, Recall, Doc Q&A & Smart Writer live via .env.",
         ("Groq + Gemini", "Auto Failover", "Live .env"),
     ),
     (
@@ -2207,6 +2235,16 @@ _FEATURES_BENTO: tuple[tuple[str, tuple[int, int, int], str, str, str, tuple[str
         "Sets volume, mutes, or lowers other background apps per process using Windows Core Audio.",
         ("Per-App %", "Duck Others", "No Mixer UI"),
     ),
+    (
+        "docs_qa", _CG_RGB["blue"], "DOCS Q&A", "Multi-Doc Compare & Q&A",
+        "Compares 2+ PDFs, resumes, or folders side-by-side via pypdf & OCR without opening viewers.",
+        ("Side-by-Side", "Folder Scan", "No Viewer"),
+    ),
+    (
+        "writer", _CG_RGB["violet"], "SMART WRITER", "Tone Polish & Code Paster",
+        "Rewrites scrolled Gmail/LinkedIn/Slack drafts, Tenglish notes & LeetCode solutions via Ctrl+V.",
+        ("Full Draft Read", "Tenglish->Prose", "LeetCode Paste"),
+    ),
 )
 
 _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...] = (
@@ -2215,6 +2253,8 @@ _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...]
     ("speaker", _CG_RGB["amber"], "Per-App Audio Mixer", ('"Set Spotify volume to 50%"', '"Mute Chrome"', '"Duck other apps for Discord"')),
     ("snip", _CG_RGB["teal"], "Smart Snip & QR Crop", ('"Crop the YouTube thumbnail"', '"Crop only this QR code"', '"Send cropped popup to Shashank"')),
     ("chat_files", _CG_RGB["teal"], "Chats & File Reader", ('"Send resume to Shashank"', '"Send this QR to my number"', '"Read PAN number without opening"')),
+    ("docs_qa", _CG_RGB["blue"], "Multi-Doc Compare & Q&A", ('"Compare Verisk_resume.pdf and verisk_updated.pdf"', '"Check where PAN is in Downloads"')),
+    ("writer", _CG_RGB["violet"], "Smart Writer & Code Paste", ('"Rewrite this Gmail box concisely & politely"', '"Turn into a recruiter DM"', '"Solve this LeetCode in Python"')),
     ("recall", _CG_RGB["blue"], "Visual Time-Machine", ('"What error did I see 15 min ago?"', '"What was that Amazon price?"', '"Pull back up that GitHub repo"')),
     ("xray", _CG_RGB["teal"], "Live Screen X-Ray", ('"Check if this laptop price is good"', '"Compare on Flipkart and Amazon"', '"Find that GitHub tool in this video"')),
     ("transform", _CG_RGB["emerald"], "Offline File Studio", ('"Compress Verisk PDF under 1 MB"', '"Convert PAN PNG to JPG under 200 KB"', '"Extract pages 1-2"')),
@@ -4152,8 +4192,10 @@ class _DesktopWorkspacePanel:
                 f"Embed: {mcfg.get('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001')}\n"
                 f"Groq — Search: {mcfg.get('GROQ_SEARCH_MODEL', 'openai/gpt-oss-20b')}  •  "
                 f"Vision: {mcfg.get('GROQ_VISION_MODEL', 'qwen/qwen3.8-27b')}  •  "
-                f"Fast: {mcfg.get('GROQ_FAST_MODEL', 'llama-3.1-8b-instant')}\n"
+                f"Fast: {mcfg.get('GROQ_FAST_MODEL', 'llama-3.1-8b-instant')}  •  "
+                f"Code: {mcfg.get('GROQ_CODE_MODEL', 'llama-3.3-70b-versatile')}\n"
                 f"Providers — X-Ray: {mcfg.get('SCREEN_XRAY_PROVIDER', 'auto')}  •  "
+                f"Writer: {mcfg.get('SMART_WRITER_PROVIDER', 'auto')}  •  "
                 f"Helpers: {mcfg.get('LLM_HELPER_PROVIDER', 'gemini')}"
             ) if mcfg else live_m
             rows = [

@@ -142,6 +142,9 @@ MODEL_ENV_DEFAULTS: dict[str, str] = {
     "VISUAL_MONITOR_PROVIDER": "",
     "SCREEN_RECALL_PROVIDER": "",
     "DISK_IMAGE_PROVIDER": "",
+    "FOLDER_QA_PROVIDER": "",
+    "SMART_WRITER_PROVIDER": "auto",
+    "GROQ_CODE_MODEL": "llama-3.3-70b-versatile",
 }
 
 _ENV_FILE_SNAPSHOT: dict[str, str] = {}
@@ -518,6 +521,8 @@ FEATURE_ROUTING_KEYS: tuple[str, ...] = (
     "VISUAL_MONITOR_PROVIDER",
     "SCREEN_RECALL_PROVIDER",
     "DISK_IMAGE_PROVIDER",
+    "FOLDER_QA_PROVIDER",
+    "SMART_WRITER_PROVIDER",
 )
 
 
@@ -1621,6 +1626,8 @@ def show_api_key_setup_dialog(
         ("VISUAL_MONITOR_PROVIDER", "Visual Screen Monitor", "Watch for screen alerts / popups"),
         ("SCREEN_RECALL_PROVIDER", "Visual Time-Machine", "Recall frames captured on screen"),
         ("DISK_IMAGE_PROVIDER", "Disk Image Reader", "Summarize local JPG/PNG images (PDF stays Gemini)"),
+        ("FOLDER_QA_PROVIDER", "Multi-Doc Compare & Q&A", "Compare 2+ PDFs, resumes & folder docs"),
+        ("SMART_WRITER_PROVIDER", "Smart Writer & Code Paste", "Polish emails/DMs & LeetCode/IDE code paste"),
     ):
         _add_routing_row(route_card2.body, ft, fd, routing_vars[fk], _feat_opts)
 

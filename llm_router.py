@@ -93,12 +93,13 @@ def call_groq_chat(
     max_tokens: int = 256,
     timeout: float = 5.0,
     api_keys: list[str] | None = None,
+    models: list[str] | None = None,
 ) -> tuple[str, str]:
     """Execute a lightweight Groq text or vision chat completion. Returns (text, model_used) or ('', '')."""
     keys = list(api_keys) if api_keys is not None else jarvis_config.load_groq_keys()
     if not keys:
         return "", ""
-    models = resolve_groq_models(vision=vision)
+    models = [str(m).strip() for m in models if str(m).strip()] if models else resolve_groq_models(vision=vision)
 
     messages: list[dict[str, Any]] = []
     if system_text:

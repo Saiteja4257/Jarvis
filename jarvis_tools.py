@@ -9,12 +9,14 @@ if TYPE_CHECKING:
     import ctypes
     import disk_assistant
     import file_transform
+    import folder_qa
     import os
     import pyautogui
     import re
     import screen_recall
     import screen_xray
     import smart_snip
+    import smart_writer
     import subprocess
     import system_controls
     import time
@@ -344,6 +346,20 @@ def _extract_ocr_text_lines(pil_im, *, timeout: float = 1.8) -> list[str]:
     """Run local Windows OCR on an image and return non-empty text lines."""
     try:
         lines = _ocr_extract_lines(img=pil_im, timeout=timeout)
+        return [str(ln.get("t") or "").strip() for ln in lines if str(ln.get("t") or "").strip()]
+    except Exception:
+        return []
+
+
+def _read_file_local_ocr(file_or_img_path: str) -> list[str]:
+    """Run local Windows OCR directly over a disk PDF/image path for read_disk_file and folder_qa."""
+    try:
+        ext_loc = os.path.splitext(file_or_img_path)[1].lower()
+        if ext_loc in (".pdf", ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"):
+            lines = _ocr_extract_lines(file_path=file_or_img_path, timeout=5.0 if ext_loc == ".pdf" else 2.5)
+        else:
+            with Image.open(file_or_img_path) as im_loc:
+                lines = _ocr_extract_lines(img=im_loc.copy(), timeout=2.5)
         return [str(ln.get("t") or "").strip() for ln in lines if str(ln.get("t") or "").strip()]
     except Exception:
         return []
@@ -823,23 +839,11 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         fld_r = str(args.get("folder") or "").strip()
         question_r = str(args.get("question") or "").strip()
 
-        def _read_local_ocr(file_or_img_path: str) -> list[str]:
-            try:
-                ext_loc = os.path.splitext(file_or_img_path)[1].lower()
-                if ext_loc in (".pdf", ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"):
-                    lines = _ocr_extract_lines(file_path=file_or_img_path, timeout=5.0 if ext_loc == ".pdf" else 2.5)
-                else:
-                    with Image.open(file_or_img_path) as im_loc:
-                        lines = _ocr_extract_lines(img=im_loc.copy(), timeout=2.5)
-                return [str(ln.get("t") or "").strip() for ln in lines if str(ln.get("t") or "").strip()]
-            except Exception:
-                return []
-
         def _do_read(fpath: str, item_meta: dict | None = None) -> dict:
             res_rd = disk_assistant.read_file_content(
                 fpath,
                 question=question_r,
-                local_ocr_fn=_read_local_ocr,
+                local_ocr_fn=_read_file_local_ocr,
             )
             if isinstance(res_rd, dict) and item_meta:
                 res_rd.setdefault("file", item_meta)
@@ -892,6 +896,91 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 ),
             }, None
         return {"ok": False, "read": False, "error": f"No matching local files found for '{q_r or ft_r}'."}, None
+    if name == "compare_disk_files":
+        q_qa = str(args.get("question") or "").strip() or (_LAST_USER_UTTERANCE or "")
+        files_qa = [str(f).strip() for f in (args.get("files") or []) if str(f).strip()]
+        query_qa = str(args.get("query") or "").strip()
+        ft_qa = str(args.get("file_type") or "").strip()
+        fld_qa = str(args.get("folder") or "").strip()
+        tf_qa = str(args.get("time_filter") or "").strip()
+        mode_qa = str(args.get("mode") or "auto").strip().lower()
+        max_f_raw = args.get("max_files")
+        max_f_qa = int(max_f_raw) if max_f_raw is not None else 6
+        try:
+            keys_qa = load_gemini_keys()
+        except Exception:
+            keys_qa = []
+        models_qa = list(dict.fromkeys([_fast_model(), _planner_model()]))
+        return (
+            folder_qa.answer_multi_doc(
+                question=q_qa,
+                files=files_qa or None,
+                query=query_qa,
+                file_type=ft_qa,
+                folder=fld_qa,
+                time_filter=tf_qa,
+                mode=mode_qa,
+                max_files=max_f_qa,
+                local_ocr_fn=_read_file_local_ocr,
+                gemini_keys=keys_qa,
+                gemini_models=models_qa,
+                status_cb=_report_status,
+                cancel_fn=lambda: bool(APP_EXIT.is_set() or TURN_ABORT.is_set()),
+            ),
+            None,
+        )
+    if name == "smart_write":
+        sw_inst = str(args.get("instruction") or "").strip()
+        sw_text = str(args.get("text") or "")
+        sw_source = str(args.get("source") or "auto").strip().lower()
+        sw_mode = str(args.get("mode") or "auto").strip().lower()
+        sw_tone = str(args.get("tone") or "").strip()
+        sw_dest = str(args.get("destination") or "active").strip().lower()
+        sw_replace = args.get("replace")
+        sw_screen = bool(args.get("include_screen", False))
+        try:
+            keys_sw = load_gemini_keys()
+        except Exception:
+            keys_sw = []
+        models_sw = list(dict.fromkeys([_planner_model(), _fast_model()]))
+
+        def _sw_wv2_focused() -> bool:
+            try:
+                fc_sw = auto.GetFocusedControl()
+                if not fc_sw or not _is_wv2_focus_bridge(fc_sw):
+                    return False
+                fg_sw = int(_active_window_hwnd() or 0)
+                wv2_sw = _WV2_LAST_FOCUS
+                return bool(
+                    wv2_sw
+                    and fg_sw
+                    and wv2_sw[0] == fg_sw
+                    and (time.monotonic() - wv2_sw[2]) < 120.0
+                    and wv2_sw[1] != "search"
+                )
+            except Exception:
+                return False
+
+        return (
+            smart_writer.smart_write(
+                instruction=sw_inst,
+                text=sw_text,
+                source=sw_source,
+                mode=sw_mode,
+                tone=sw_tone,
+                destination=sw_dest,
+                replace=bool(sw_replace) if sw_replace is not None else None,
+                include_screen=sw_screen,
+                active_title_fn=_active_window_title,
+                wv2_focus_fn=_sw_wv2_focused,
+                capture_screen_fn=lambda: capture_screen_jpeg_b64(grid=False),
+                gemini_keys=keys_sw,
+                gemini_models=models_sw,
+                status_cb=_report_status,
+                cancel_fn=lambda: bool(APP_EXIT.is_set() or TURN_ABORT.is_set()),
+            ),
+            None,
+        )
     if name == "organize_downloads":
         res_org = disk_assistant.organize_downloads(
             action=str(args.get("action") or "preview"),

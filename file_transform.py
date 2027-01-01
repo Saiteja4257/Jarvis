@@ -406,7 +406,7 @@ def _render_pdf_pages_winrt(
         return pages, total_pages
 
 
-def _try_pypdf_extract(src_path: str, indices: list[int], max_bytes: int | None) -> bytes | None:
+def _try_pypdf_extract(src_path: str, indices: list[int], max_bytes: int | None) -> tuple[bytes, int, int] | None:
     """If optional pypdf is installed, extract PDF pages cleanly while preserving vector text."""
     try:
         import pypdf  # type: ignore
@@ -421,6 +421,9 @@ def _try_pypdf_extract(src_path: str, indices: list[int], max_bytes: int | None)
             if 0 <= idx < total:
                 page = reader.pages[idx]
                 writer.add_page(page)
+        if not writer.pages:
+            return None
+        out_pages = len(writer.pages)
         if max_bytes is not None:
             for page in writer.pages:
                 try:
@@ -431,7 +434,7 @@ def _try_pypdf_extract(src_path: str, indices: list[int], max_bytes: int | None)
         writer.write(buf)
         data = buf.getvalue()
         if max_bytes is None or len(data) <= max_bytes:
-            return data
+            return data, out_pages, total
     except Exception:
         return None
     return None
@@ -590,8 +593,9 @@ def transform_file(
             )
             # Fast vector path first when keeping PDF + optional pypdf installed
             if out_ext == "pdf" and no_resize:
-                vec_bytes = _try_pypdf_extract(src_path, req_indices, max_bytes)
-                if vec_bytes is not None:
+                vec_res = _try_pypdf_extract(src_path, req_indices, max_bytes)
+                if vec_res is not None:
+                    vec_bytes, vec_pages, vec_total = vec_res
                     out_path = _make_output_path(src_path, "pdf", tag_str, output_dir=output_dir)
                     with open(out_path, "wb") as fh:
                         fh.write(vec_bytes)
@@ -609,6 +613,8 @@ def transform_file(
                         "before_kb": orig_kb,
                         "after_kb": after_kb,
                         "saved_percent": saved_pct,
+                        "pages_count": vec_pages,
+                        "total_source_pages": vec_total,
                         "format": "pdf",
                         "via": "vector_pdf",
                         "elapsed_sec": round(time.monotonic() - t0, 2),
