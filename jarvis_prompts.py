@@ -856,6 +856,69 @@ TOOLS = [
                 },
             },
             {
+                "name": "create_document",
+                "description": (
+                    "Auto Slide & Document Maker (.pptx, .docx, .pdf, .xlsx): generates styled, editable PowerPoint decks "
+                    "(with metric cards, timelines, two-column comparisons, tables, native charts & speaker notes), "
+                    "Word reports, vector PDFs, or Excel workbooks (with formulas & charts) from any topic, local file(s), "
+                    "clipboard, or visible screen. Saves cleanly in Documents\\Jarvis Docs (or Downloads/Desktop if asked), "
+                    "opens the created file, and can optionally send it to WhatsApp or another app."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "instruction": {"type": "STRING", "description": "What slides, report, PDF, or Excel workbook to generate (topic, source context, desired sections/style)."},
+                        "format_type": {"type": "STRING", "description": "Output format: 'auto' (default, inferred from request), 'pptx', 'docx', 'pdf', or 'xlsx'."},
+                        "source": {"type": "STRING", "description": "Source type: 'auto' (default), 'topic', 'file', 'files', 'screen', or 'clipboard'."},
+                        "source_query": {"type": "STRING", "description": "Optional filename/keywords when generating from a local file on disk (e.g. 'Verisk report', 'project synopsis')."},
+                        "source_path": {"type": "STRING", "description": "Optional exact file path if already known."},
+                        "files": {
+                            "type": "ARRAY",
+                            "items": {"type": "STRING"},
+                            "description": "Optional list of 2+ filenames/paths when combining or comparing files into slides or a report.",
+                        },
+                        "folder": {"type": "STRING", "description": "Optional folder filter for source files ('downloads', 'desktop', 'documents')."},
+                        "time_filter": {"type": "STRING", "description": "Optional recency filter for source files ('today', 'yesterday', 'recent', 'week')."},
+                        "include_screen": {"type": "BOOLEAN", "description": "Set True when turning the open webpage, article, or window on screen into slides/notes."},
+                        "use_web_search": {"type": "BOOLEAN", "description": "Set True when current web statistics/news are needed for a topic."},
+                        "title": {"type": "STRING", "description": "Optional custom document or deck title."},
+                        "theme": {"type": "STRING", "description": "Optional theme hint: 'auto', 'dark', 'light', 'ultramarine', 'emerald', 'violet', 'amber', 'crimson'."},
+                        "slide_count": {"type": "INTEGER", "description": "Optional slide count for .pptx decks (e.g. 5, 8, 12)."},
+                        "tone": {"type": "STRING", "description": "Optional tone: 'executive', 'academic', 'technical', 'concise', 'casual'."},
+                        "output_dir": {"type": "STRING", "description": "Optional target folder ('documents', 'downloads', 'desktop', or explicit directory)."},
+                        "open_file": {"type": "BOOLEAN", "description": "True (default) to open the generated file immediately; False if user asked not to open or when sending immediately."},
+                        "send_to": {"type": "STRING", "description": "Optional WhatsApp contact name (or 'my number') to send the generated file to immediately."},
+                        "app": {"type": "STRING", "description": "Optional non-WhatsApp app name (e.g. 'Discord', 'Slack', 'Gmail') to paste/send the generated file into."},
+                    },
+                    "required": ["instruction"],
+                },
+            },
+            {
+                "name": "reminder",
+                "description": (
+                    "Persistent Timers & Work Reminders (%APPDATA%\\Jarvis-Beta\\reminders.json): "
+                    "Sets timed reminders or countdown timers ('Remind me in 10 minutes to submit the report', "
+                    "'Set a 25 minute timer', 'Remind me at 5:30 PM to join the standup', "
+                    "'Remind me about this repo in 20 minutes'), lists active reminders, snoozes, or cancels them. "
+                    "Survives restarts and chimes softly when due. Use memory_vault (not reminder) for timeless facts without a due alert."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: 'set' (default), 'list', 'cancel', or 'snooze'."},
+                        "task": {"type": "STRING", "description": "What work or task to remind about when action='set'."},
+                        "when": {"type": "STRING", "description": "When to trigger: relative delay ('in 5 minutes', 'after 30 seconds', '1 hour 15 minutes') or clock time ('at 5:30 PM', 'tomorrow at 9 AM')."},
+                        "delay_seconds": {"type": "NUMBER", "description": "Optional explicit countdown delay in seconds (e.g. 300 for 5 minutes)."},
+                        "id": {"type": "STRING", "description": "Optional reminder ID ('r1') for cancel or snooze."},
+                        "query": {"type": "STRING", "description": "Optional keywords to match a reminder for cancel or snooze."},
+                        "include_context": {"type": "BOOLEAN", "description": "Set True when the user references what is currently open ('this tab', 'this repo', 'this report') so window title/URL is saved too."},
+                        "include_history": {"type": "BOOLEAN", "description": "Optional with action='list' to include recently fired/cancelled items."},
+                        "cancel_all": {"type": "BOOLEAN", "description": "Set True with action='cancel' when asked to cancel all active reminders."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
                 "name": "quit_jarvis",
                 "description": (
                     "Terminate and close Jarvis completely when the user asks you to quit, exit, shut down, or terminate yourself."
@@ -895,6 +958,8 @@ SYSTEM_INSTRUCTION = (
     "15. SMART WRITER & CLEAN CODE PASTER (NEVER BREAK VERBATIM DICTATION): Keep `type_text` strictly for normal verbatim chat replies/Tenglish (Rule #7) and short form inputs. ONLY when the user asks to rewrite, polish, rephrase, fix grammar, adjust tone ('concise', 'polite', 'formal'), turn rough notes/Tenglish into a polished email/LinkedIn DM/Slack post, rewrite clipboard text, OR solve/write/fix multi-line code in LeetCode/VS Code/editors cleanly without bracket duplication, call `smart_write(...)` directly! Pass `source='focused'` whenever editing text or code ALREADY inside the active box/editor, `source='clipboard'` when rewriting copied text, `include_screen=true` + `mode='code'` when solving a visible LeetCode/coding problem on screen, and `destination='clipboard'` whenever asked to keep/copy to clipboard.\n"
     "16. LONG-TERM PERSONAL MEMORY GRAPH (EXPLICIT REMEMBER / RECALL ONLY): Whenever the user explicitly asks you to remember or save a personal fact, commitment, date, amount, or non-secret ID ('Remember my bike insurance renews Oct 14', 'Rohit owes me 1200'), call `memory_vault(action='save', text=...)`. Whenever they ask about something they previously told you to remember ('Who owes me money?', 'When is my bike insurance due?', 'What is my college roll number?'), call `memory_vault(action='recall', query=...)`. For settling/updating ('Rohit paid me back'), call `memory_vault(action='update', query=..., status='settled')`, and for forgetting call `memory_vault(action='forget', query=...)`. NEVER silently save passwords/OTPs/PINs/API keys or casual chat noise.\n"
     "17. OPT-IN WEBCAM HAND GESTURES: Off by default (`HAND_GESTURES=0`, toggled from Menu or voice). Only when the user asks to turn on/enable/start, turn off/stop, toggle, or check webcam hand gestures (or set finger-on-lips mute target `'system'` vs `'mic'`), call `hand_gestures(action=...)` directly without changing any webcam hardware yourself.\n"
+    "18. AUTO SLIDE & DOCUMENT MAKER (`create_document`): Whenever the user asks to CREATE/MAKE/GENERATE a PowerPoint presentation/slides (`.pptx`), Word document/report (`.docx`), PDF report/handout (`.pdf`), or Excel workbook/tracker/sheet (`.xlsx`) from a topic, local report/PDF, comparison files, clipboard, or open screen ('Make slides from this report', 'Create an 8-slide PPT on RAG', 'Build a Word report / PDF / Excel budget sheet'), ALWAYS call `create_document(...)` directly instead of manually opening PowerPoint/Word/Excel and typing slide-by-slide! Set `source_query` when referencing a local file, `include_screen=true` when referencing the open screen/article, `use_web_search=true` for recent statistics/news topics, and `send_to`/`app` if also asked to share it right away. Keep using `smart_write` for rewriting/typing directly inside Gmail, LinkedIn, Slack, or LeetCode.\n"
+    "19. TIMED REMINDERS & COUNTDOWN TIMERS (`reminder`): Whenever the user asks to be reminded after a delay or at a clock time ('Remind me in 5 minutes to...', 'Set a 20 minute timer', 'Remind me at 6 PM to...', 'Remind me about this later in 10 min', 'What reminders do I have?', 'Cancel/snooze my reminder'), ALWAYS call `reminder(...)` directly (use `include_context=true` if they say 'this' referring to the open page/work). Keep `memory_vault` strictly for passive facts without timer alerts.\n"
     "Never guess or fabricate anything you cannot clearly see or read."
 )
 

@@ -3057,13 +3057,21 @@ def _bind_tool_turn_token(token: int | None):
     _TURN_TLS.token = token
 
 
-def _run_tool_with_turn_token(token: int | None, fn, *args, **kwargs):
+def _run_tool_with_turn_token(token: int | None, fn, *args, cancel_event=None, **kwargs):
     prev = getattr(_TURN_TLS, "token", None)
+    prev_ev = getattr(_TURN_TLS, "cancel_event", None)
     _TURN_TLS.token = token
+    _TURN_TLS.cancel_event = cancel_event
     try:
         return fn(*args, **kwargs)
     finally:
         _TURN_TLS.token = prev
+        _TURN_TLS.cancel_event = prev_ev
+
+
+def _tool_cancelled() -> bool:
+    ev = getattr(_TURN_TLS, "cancel_event", None)
+    return bool(APP_EXIT.is_set() or TURN_ABORT.is_set() or (ev is not None and ev.is_set()))
 
 
 def _abort_wait(seconds: float) -> bool:

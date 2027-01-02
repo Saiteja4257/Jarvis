@@ -127,6 +127,8 @@ def call_groq_chat(
                 "temperature": temperature,
                 "max_tokens": max_tokens,
             }
+            if "gpt-oss" in model_name.lower():
+                payload["reasoning_effort"] = (jarvis_config.get_env_setting("GROQ_REASONING_EFFORT", "low") or "low").strip() or "low"
             req = urllib.request.Request(
                 GROQ_CHAT_URL,
                 data=json.dumps(payload).encode("utf-8"),

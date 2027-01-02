@@ -1,6 +1,6 @@
 # Jarvis-Beta (Desktop Jarvis)
 
-A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, Multi-Doc Cross-Compare Q&A (`pypdf`), a Context-Aware Tone Rewriter & Clean Code/LeetCode Paster, a persistent Personal Memory Graph (`memory.json`), Smart Booking/Venue/Canvas Guards, Offline Fallback Mode *(Under Development)*, Opt-In Webcam Hand Gestures *(Under Development)*, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
+A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, Multi-Doc Cross-Compare Q&A (`pypdf`), a Context-Aware Tone Rewriter & Clean Code/LeetCode Paster, an Auto Slide & Document Maker (`.pptx`, `.docx`, `.pdf`, `.xlsx`), Persistent Work Reminders & Timers (`reminders.json`), a persistent Personal Memory Graph (`memory.json`), Smart Booking/Venue/Canvas Guards, Offline Fallback Mode *(Under Development)*, Opt-In Webcam Hand Gestures *(Under Development)*, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
 
 ---
 
@@ -15,7 +15,7 @@ A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`g
 - **Click-Through Top-Bar Mascot:** Per-pixel alpha layered window (`UpdateLayeredWindow` + `WS_EX_NOACTIVATE`) with 4×-supersampled rendering, edge-aware bar expansion (left/center/right), spring bounce, blinking eyes, smooth letter-by-letter floating captions, mic mute, speaker mute (captions-only by default), live-screen toggle, numbered interactive file chooser overlay, and spherical implosion exit animation.
 - **Mascot Menu UI (`≡` Button):** 4×-AA matte charcoal interface with smooth single-window slide+fade transitions, spring scrolling, and 5 tabs:
   - **How to Use** — quick start guide & control overview
-  - **Features** — 18 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, Per-App Audio Mixer, Multi-Doc Q&A, Smart Writer, Personal Memory Vault, Offline Fallback *(Under Development)*, Webcam Hand Gestures *(Under Development)*, and Workflow Guards (plus a quick **Hand Gestures (Dev)** sidebar toggle)
+  - **Features** — 20 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, Per-App Audio Mixer, Multi-Doc Q&A, Smart Writer, Personal Memory Vault, Offline Fallback *(Under Development)*, Webcam Hand Gestures *(Under Development)*, Workflow Guards, Auto Slide & Document Maker, and Timers & Work Reminders (plus a quick **Hand Gestures (Dev)** sidebar toggle)
   - **Voice & Shortcuts** — spoken examples across all capabilities & keyboard shortcut reference
   - **Settings** — live customization without hand-editing `.env`
   - **About** — active model, voice, FPS, speed, accent, key count, and config paths
@@ -60,8 +60,8 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 - **Groq Speed + Automatic Gemini Failover:** Uses fast Groq Vision (`qwen/qwen3.8-27b`, `~0.6s`) upfront when visual identification helps fix voice STT typos or read unlabeled items, paired with Groq `browser_search` (`openai/gpt-oss-20b` / `120b`, `GROQ_REASONING_EFFORT=low`), and automatically falls back to Gemini `google_search` grounding (`auto` mode) + local Windows OCR when needed.
 
 ### 10. Opt-In Hybrid AI Router & Live `.env` Controls (`llm_router.py`, `jarvis_config.py`)
-- **Non-Invasive Master & Per-Feature Toggles (`gemini` | `groq` | `auto`):** Cleanly routes WhatsApp auto-replies (`WA_REPLY_PROVIDER`), incoming WhatsApp file-request extraction (`WA_EXTRACT_PROVIDER`), visual screen monitors (`VISUAL_MONITOR_PROVIDER`), Visual Time-Machine frame selection (`SCREEN_RECALL_PROVIDER`), disk image reading (`DISK_IMAGE_PROVIDER`), Multi-Doc Q&A (`FOLDER_QA_PROVIDER`), Smart Writer (`SMART_WRITER_PROVIDER`), and Memory Graph extraction (`MEMORY_GRAPH_PROVIDER`), or sets a single master default (`LLM_HELPER_PROVIDER`), plus `OFFLINE_VOICE` (`1` / `0`) for offline voice listening.
-- **Live Hot-Reload & Key Failover:** Any edits saved to `.env` (`GROQ_API_KEY*`, `GROQ_FAST_MODEL`, `GROQ_VISION_MODEL`, `GROQ_SEARCH_MODEL`, `GROQ_REASONING_EFFORT`, `SCREEN_XRAY_PROVIDER`, `LLM_HELPER_PROVIDER`, or per-feature toggles) apply live on the next tool/helper call without restarting Jarvis, with automatic failover rotation and cooldowns across configured keys.
+- **Non-Invasive Master & Per-Feature Toggles (`gemini` | `groq` | `auto`):** Cleanly routes WhatsApp auto-replies (`WA_REPLY_PROVIDER`), incoming WhatsApp file-request extraction (`WA_EXTRACT_PROVIDER`), visual screen monitors (`VISUAL_MONITOR_PROVIDER`), Visual Time-Machine frame selection (`SCREEN_RECALL_PROVIDER`), disk image reading (`DISK_IMAGE_PROVIDER`), Multi-Doc Q&A (`FOLDER_QA_PROVIDER`), Smart Writer (`SMART_WRITER_PROVIDER`), Auto Slide & Document Maker (`DOC_MAKER_PROVIDER`), and Memory Graph extraction (`MEMORY_GRAPH_PROVIDER`), or sets a single master default (`LLM_HELPER_PROVIDER`), plus `OFFLINE_VOICE` (`1` / `0`) for offline voice listening.
+- **Live Hot-Reload & Key Failover:** Any edits saved to `.env` (`GROQ_API_KEY*`, `GROQ_FAST_MODEL`, `GROQ_VISION_MODEL`, `GROQ_SEARCH_MODEL`, `GROQ_REASONING_EFFORT`, `SCREEN_XRAY_PROVIDER`, `DOC_MAKER_GEMINI_MODEL`, `DOC_MAKER_GROQ_MODEL`, `LLM_HELPER_PROVIDER`, or per-feature toggles) apply live on the next tool/helper call without restarting Jarvis, with automatic failover rotation and cooldowns across configured keys.
 
 ### 11. Smart Region, Thumbnail & QR Auto-Cropper (`smart_snip.py`)
 - **Targeted Region & Thumbnail Cropping (`smart_snip`):** Captures only the requested thumbnail/image (`mode='thumbnail'`, `target='...'`), card (`mode='card'`), QR code (`mode='qr'`), popup/modal (`mode='popup'`), chart/code region, or `0..1000` normalized `box=[x1, y1, x2, y2]` cleanly excluding browser chrome and the taskbar.
@@ -99,14 +99,24 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 - **Pre-Slot Date Gate & Cross-Turn Memory:** Dynamically resolves non-today date requests (`"tomorrow"`, `"Monday"`, `"03 Jan"`), blocks premature clock-time clicks on Today's default slots, auto-selects verified date pills via UIA/OCR strip coordinates (`Home` fallback if scrolled off), preserves the selected date across follow-up clarifications on the same window, and verifies `Home`/`End` navigation hotkeys.
 - **Venue Filter & Global-Search Redirect:** Preserves active in-page filters (blocking accidental `'Close search'` clicks), redirects top-navbar sitewide searches into local filter inputs (`_focus_inpage_filter_search`) once inside a listing/showtimes view, enforces explicit `"in <venue>"` constraints via automatic `near=` injection, matches partial/misspelled venues without brand confusion, and refuses blind `click_tag` guesses inside loaded `<canvas>` seat maps.
 
+### 19. Auto Slide & Document Maker (`doc_maker.py`)
+- **Full 4-Format Generation (`create_document`):** Creates styled, editable **PowerPoint decks (`.pptx`)** with `python-pptx` (title, KPI metric cards, 2-column comparisons, step timelines, tables, native editable charts, callouts, and automatic Presenter Notes spillover), **Word reports (`.docx`)** with `python-docx`, **vector PDFs (`.pdf`)** with `fpdf2` (Windows TrueType Unicode fonts supporting `₹`, `—`, and bullets cleanly), and **Excel workbooks (`.xlsx`)** with `openpyxl` (formulas like `=SUM(...)`, frozen headers, summary rows, and native charts).
+- **Any Topic, File, Comparison, Screen, or Clipboard Input:** Reads local reports via `disk_assistant.py` & `folder_qa.py` (with interactive `[1..N]` choosers when ambiguous), captures open screen/browser articles via OCR/vision, or fetches verified web context (`google_search` / `browser_search`) on current-topic requests.
+- **Live `.env` Model Routing, Sticky Progress & Dedup Safety:** Reads `DOC_MAKER_PROVIDER` (`auto` | `gemini` | `groq`), `DOC_MAKER_GEMINI_MODEL`, and `DOC_MAKER_GROQ_MODEL` live per call; keeps the `Drafting...` / `Building...` HUD caption persistent (`persist=True`) until completion; prevents duplicate `_2` copies via single-flight locking & `25s` dedup cache; and aborts cleanly via cooperative `cancel_event` if timed out or stopped. Saves non-overwriting files to `Documents\Jarvis Docs` (or `Downloads`/`Desktop` if asked) and can share straight to WhatsApp/apps.
+
+### 20. Persistent Timers & Work Reminders (`reminders.py`)
+- **Disk-Backed Countdowns & Alarms (`reminder`):** Saves pending reminders with exact `due_at` clock timestamps atomically in `%APPDATA%\Jarvis-Beta\reminders.json` (`0 MB` extra dependencies) so active reminders survive restarts and laptop sleep (labeling overdue alerts with `missed_by=...`).
+- **Natural Time Parsing & Context Snapshots:** Supports relative delays (*"in 10 minutes"*, *"after 30 seconds"*, *"1 hour 15 minutes"*, *"half an hour"*, *"few minutes"*), clock times (*"at 5:30 PM"*, *"tomorrow at 9 AM"*), `list`, `cancel` (ID/query/`cancel_all`), and `snooze`, plus optional active window/URL capture when you reference current work (*"Remind me about this repo in 20 minutes"*).
+- **Custom Soft Chime + HUD & Voice Alerts:** Synthesizes a gentle 2-note chime (`numpy` + `wave` + `winsound.PlaySound` `SND_MEMORY | SND_ASYNC`) with zero background AI quota, alerting cleanly both while online (`run_monitors()`) and during offline reconnect waits (`_wait_until_network_back()`).
+
 ---
 
 ## Project Structure
 
 | File | Purpose |
 | :--- | :--- |
-| `desktop_jarvis.py` | Main Gemini Live runtime, audio WSOLA playback, turn guards, tool queue, offline reconnect router, and live screen streaming hook |
-| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 33 `TOOLS` declarations |
+| `desktop_jarvis.py` | Main Gemini Live runtime, audio WSOLA playback, turn guards, tool queue, background reminder polling, offline reconnect router, and live screen streaming hook |
+| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 35 `TOOLS` declarations |
 | `jarvis_vision.py` | Multi-layer Windows UIA tree walker, persistent `Windows.Media.Ocr` worker, canvas seat-grid annotation, and SoM badges |
 | `jarvis_apps.py` | Start Menu/PWA cache, window management, browser tab control, chooser overlay emission, and HUD status callbacks |
 | `jarvis_media.py` | Media playback verification, WebView2 focus bridge helpers, volume/slider control, and fullscreen state verification |
@@ -117,6 +127,8 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 | `screen_recall.py` | 60-minute deduped Visual Time-Machine ring buffer, URL/privacy tracker, lazy OCR, and multimodal recall/reopen |
 | `screen_xray.py` | Live Screen X-Ray (`xray_screen`) for price/deal/repo web lookup via Groq (`browser_search` + vision) with automatic Gemini `google_search` fallback |
 | `folder_qa.py` | Multi-doc `compare_disk_files` Q&A & side-by-side comparison (`pypdf` + local OCR + Groq/Gemini router) without opening viewers |
+| `doc_maker.py` | Auto Slide & Document Maker (`create_document`) for `.pptx`, `.docx`, `.pdf`, and `.xlsx` with live `.env` routing and sticky progress |
+| `reminders.py` | Persistent work reminders & countdown timers (`reminders.json`) with natural time parsing, context saving, snooze/cancel & custom 2-note chime |
 | `smart_writer.py` | Context-aware prose/Tenglish tone rewriter, scrolled-draft reader & atomic LeetCode/IDE code paster (`smart_write`) |
 | `llm_router.py` | Live `.env`-hot-reloaded router (`gemini` / `groq` / `auto`) for WhatsApp replies, extractors, visual monitors, screen recall, disk images, doc Q&A, and smart writer |
 | `smart_snip.py` | Targeted thumbnail, card, QR code, modal, and `[x1, y1, x2, y2]` screen cropper with UIA/OCR pairing and dual clipboard export |
@@ -158,8 +170,12 @@ Packages in `requirements.txt`:
 - `psutil>=7`
 - `sherpa-onnx>=2.0`
 - `mediapipe>=1.5`
+- `python-pptx>=1.0`
+- `python-docx>=1.1`
+- `fpdf2>=2.8`
+- `openpyxl>=3.1`
 
-*(Note: `pypdf` accelerates vector PDF text extraction cleanly alongside Pillow + WinRT `PdfDocument`, `sherpa-onnx` powers local voice transcription when cached in `%APPDATA%\Jarvis-Beta\models\stt\`, and `mediapipe` powers opt-in webcam hand gestures when cached in `%APPDATA%\Jarvis-Beta\models\gestures\`.)*
+*(Note: `pypdf` accelerates vector PDF text extraction cleanly alongside Pillow + WinRT `PdfDocument`, `python-pptx`/`python-docx`/`fpdf2`/`openpyxl` power native Office/PDF creation, `sherpa-onnx` powers local voice transcription when cached in `%APPDATA%\Jarvis-Beta\models\stt\`, and `mediapipe` powers opt-in webcam hand gestures when cached in `%APPDATA%\Jarvis-Beta\models\gestures\`.)*
 
 ### 3. Configure API Keys
 Launch `Jarvis.pyw` / `Jarvis-Beta.exe` to use the graphical API key setup dialog, or create a `.env` file in the repository root (git-ignored):
@@ -180,6 +196,7 @@ Optional environment variables (voice, FPS, spoken speed, startup toggles, accen
 - `GROQ_SEARCH_MODEL` / `GROQ_VISION_MODEL` / `GROQ_FAST_MODEL` / `GROQ_CODE_MODEL` / `GROQ_REASONING_EFFORT` (defaults: `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `llama-3.1-8b-instant`, `llama-3.3-70b-versatile`, `low`)
 - `SCREEN_XRAY_PROVIDER` (default: `auto` — `groq` | `gemini` | `auto`)
 - `SMART_WRITER_PROVIDER` (default: `auto` — `groq` | `gemini` | `auto`)
+- `DOC_MAKER_PROVIDER` / `DOC_MAKER_GEMINI_MODEL` / `DOC_MAKER_GROQ_MODEL` (defaults: `auto`, `gemini-3.5-flash-lite,gemini-3.5-flash`, `openai/gpt-oss-120b,openai/gpt-oss-20b` — hot-reloaded live from `.env`)
 - `MEMORY_GRAPH_PROVIDER` (default: `auto` — `groq` | `gemini` | `auto`)
 - `OFFLINE_VOICE` (default: `1` — set `0` to keep offline fallback chat-only; feature under development)
 - `HAND_GESTURES` (default: `0` — opt-in per session via Menu or voice; feature under development)
@@ -220,7 +237,7 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 ## Built-in Tools
 
-`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `compare_disk_files`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `smart_write`, `memory_vault`, `hand_gestures`, `execute_goal`, and `quit_jarvis`.
+`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `compare_disk_files`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `smart_write`, `memory_vault`, `hand_gestures`, `create_document`, `reminder`, `execute_goal`, and `quit_jarvis`.
 
 ---
 
@@ -228,5 +245,5 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 - **Voice Exit & Interrupt:** Say *"Stop"* to abort remaining queued actions immediately, *"Stop monitors"* to stop background rules, or *"Terminate yourself"* / *"Quit Jarvis"* (`quit_jarvis`) to exit cleanly.
 - **Mouse Failsafe:** Slam the mouse cursor to the top-left corner of the screen (`pyautogui.FAILSAFE = True`).
-- **Downloads & Privacy Protections:** `organize_downloads` never moves files without an explicit preview + confirmation step; `transform_and_send_file` never overwrites source files; `screen_recall` excludes Lock Screen, password vaults, and Incognito/InPrivate windows; `smart_write` verifies editable focus before reading/replacing and falls back to clipboard safely without auto-sending/submitting; and secret/key files (`.env`, `.pem`, `.key`, `.pfx`, `id_rsa`, etc.) are blocked from disk search, Q&A, transformation, or sharing.
+- **Downloads & Privacy Protections:** `organize_downloads` never moves files without an explicit preview + confirmation step; `transform_and_send_file` and `create_document` never overwrite existing source/destination files; `screen_recall` excludes Lock Screen, password vaults, and Incognito/InPrivate windows; `smart_write` verifies editable focus before reading/replacing and falls back to clipboard safely without auto-sending/submitting; and secret/key files (`.env`, `.pem`, `.key`, `.pfx`, `id_rsa`, etc.) are blocked from disk search, Q&A, transformation, document creation, or sharing.
 - **Keyboard Interrupt:** Press `Ctrl+C` in the terminal or click `✕` / `Quit Jarvis` in the mascot menu.

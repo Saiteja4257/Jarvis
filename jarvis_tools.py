@@ -4,10 +4,11 @@
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from PIL import Image
+    from PIL import Image, ImageGrab
     import audio_mixer
     import ctypes
     import disk_assistant
+    import doc_maker
     import file_transform
     import folder_qa
     import hand_gestures
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
     import os
     import pyautogui
     import re
+    import reminders
     import screen_recall
     import screen_xray
     import smart_snip
@@ -175,6 +177,7 @@ if TYPE_CHECKING:
         _screen_thumb,
         _sort_ui_reading_order,
         _thumb_changed,
+        _tool_cancelled,
         _uia_find_all_cached,
         _uia_root,
         _verify_after_action,
@@ -1009,6 +1012,121 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 active_title_fn=_active_window_title,
                 toggle_mic_fn=_GESTURE_TOGGLE_MIC_CB,
                 app_exit_event=APP_EXIT,
+            ),
+            None,
+        )
+    if name == "create_document":
+        dm_inst = str(args.get("instruction") or "").strip() or (_LAST_USER_UTTERANCE or "")
+        dm_fmt = str(args.get("format_type") or "auto").strip().lower()
+        dm_src = str(args.get("source") or "auto").strip().lower()
+        dm_sq = str(args.get("source_query") or "").strip()
+        dm_sp = str(args.get("source_path") or "").strip()
+        dm_files = [str(f).strip() for f in (args.get("files") or []) if str(f).strip()]
+        dm_fld = str(args.get("folder") or "").strip()
+        dm_tf = str(args.get("time_filter") or "").strip()
+        dm_screen = bool(args.get("include_screen", False))
+        dm_web = bool(args.get("use_web_search", False))
+        dm_title = str(args.get("title") or "").strip()
+        dm_theme = str(args.get("theme") or "auto").strip()
+        dm_sc_raw = args.get("slide_count")
+        try:
+            dm_sc = int(dm_sc_raw) if dm_sc_raw is not None else None
+        except Exception:
+            dm_sc = None
+        dm_tone = str(args.get("tone") or "").strip()
+        dm_outdir = str(args.get("output_dir") or "").strip()
+        dm_send_to = str(args.get("send_to") or "").strip()
+        dm_app = str(args.get("app") or "").strip()
+        dm_open_raw = args.get("open_file")
+        dm_open = bool(dm_open_raw) if dm_open_raw is not None else (not bool(dm_send_to or dm_app))
+
+        if not dm_sp and dm_sq and not (dm_tf or dm_fld):
+            resolved_dm = resolve_ambiguous_file_choice(dm_sq, mode="read") or resolve_ambiguous_file_choice(dm_sq, mode="open")
+            if resolved_dm is not None:
+                dm_sp = str(resolved_dm[0].get("path") or "")
+
+        try:
+            keys_dm = load_gemini_keys()
+        except Exception:
+            keys_dm = []
+        models_dm = list(dict.fromkeys([_fast_model(), _planner_model()]))
+
+        def _dm_screen_ocr() -> list[str]:
+            try:
+                im_dm = ImageGrab.grab()
+                lines_dm = _ocr_extract_lines(img=im_dm, timeout=2.5)
+                return [str(ln.get("t") or "").strip() for ln in lines_dm if str(ln.get("t") or "").strip()]
+            except Exception:
+                return []
+
+        def _dm_status_cb(msg: str, persist: bool = False) -> None:
+            if msg:
+                _report_status(msg, persist=persist)
+            else:
+                _report_status("", clear=True)
+
+        res_dm = doc_maker.create_document(
+            instruction=dm_inst,
+            format_type=dm_fmt,
+            source=dm_src,
+            source_query=dm_sq,
+            source_path=dm_sp,
+            files=dm_files or None,
+            folder=dm_fld,
+            time_filter=dm_tf,
+            include_screen=dm_screen,
+            use_web_search=dm_web,
+            title=dm_title,
+            theme=dm_theme,
+            slide_count=dm_sc,
+            tone=dm_tone,
+            output_dir=dm_outdir,
+            local_ocr_fn=_read_file_local_ocr,
+            screen_ocr_fn=_dm_screen_ocr,
+            capture_screen_fn=lambda: capture_screen_jpeg_b64(grid=False),
+            gemini_keys=keys_dm,
+            gemini_models=models_dm,
+            open_file=dm_open,
+            status_cb=_dm_status_cb,
+            cancel_fn=_tool_cancelled,
+        )
+        if not res_dm.get("ok") and res_dm.get("ambiguous") and res_dm.get("matches"):
+            shown_dm, numbered_dm = _emit_file_chooser(
+                res_dm["matches"],
+                query=dm_sq or dm_fld,
+                mode="read",
+            )
+            return {
+                "ok": False,
+                "ambiguous": True,
+                "chooser_shown": shown_dm,
+                "matches": numbered_dm,
+                "error": f"Multiple source files matched '{dm_sq or dm_fld}'; numbered chooser [1..N] shown on screen.",
+            }, None
+        if res_dm.get("ok") and res_dm.get("path"):
+            dismiss_file_chooser(chosen_path=res_dm["path"])
+            if dm_send_to:
+                send_res = _fast_send_file_in_whatsapp(res_dm["path"], target_friend=dm_send_to, send=True)
+                res_dm["shared"] = send_res
+            elif dm_app:
+                paste_res = _fast_send_or_paste_file(res_dm["path"], target_app=dm_app, send=True)
+                res_dm["shared"] = paste_res
+            if dm_open or dm_send_to or dm_app:
+                return res_dm, capture_screen_jpeg_b64(grid=False)
+        return res_dm, None
+    if name == "reminder":
+        def _rem_ctx_url() -> str:
+            try:
+                return screen_recall._read_foreground_browser_url(_active_window_hwnd(), _active_window_title())
+            except Exception:
+                return ""
+
+        return (
+            reminders.run_reminder_tool(
+                args,
+                context_title_fn=_active_window_title,
+                context_url_fn=_rem_ctx_url,
+                status_cb=_report_status,
             ),
             None,
         )

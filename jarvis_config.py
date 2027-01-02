@@ -168,6 +168,9 @@ MODEL_ENV_DEFAULTS: dict[str, str] = {
     "FOLDER_QA_PROVIDER": "",
     "SMART_WRITER_PROVIDER": "auto",
     "MEMORY_GRAPH_PROVIDER": "auto",
+    "DOC_MAKER_PROVIDER": "auto",
+    "DOC_MAKER_GEMINI_MODEL": "gemini-3.5-flash-lite,gemini-3.5-flash",
+    "DOC_MAKER_GROQ_MODEL": "openai/gpt-oss-120b,openai/gpt-oss-20b",
     "OFFLINE_VOICE": "1",
     "HAND_GESTURES": "0",
     "HAND_GESTURE_MUTE_TARGET": "system",
@@ -587,6 +590,7 @@ FEATURE_ROUTING_KEYS: tuple[str, ...] = (
     "DISK_IMAGE_PROVIDER",
     "FOLDER_QA_PROVIDER",
     "SMART_WRITER_PROVIDER",
+    "DOC_MAKER_PROVIDER",
 )
 
 
@@ -1692,6 +1696,7 @@ def show_api_key_setup_dialog(
         ("DISK_IMAGE_PROVIDER", "Disk Image Reader", "Summarize local JPG/PNG images (PDF stays Gemini)"),
         ("FOLDER_QA_PROVIDER", "Multi-Doc Compare & Q&A", "Compare 2+ PDFs, resumes & folder docs"),
         ("SMART_WRITER_PROVIDER", "Smart Writer & Code Paste", "Polish emails/DMs & LeetCode/IDE code paste"),
+        ("DOC_MAKER_PROVIDER", "Auto Slide & Doc Maker", "Generate PowerPoint, Word, PDF & Excel files"),
     ):
         _add_routing_row(route_card2.body, ft, fd, routing_vars[fk], _feat_opts)
 

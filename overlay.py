@@ -1453,6 +1453,20 @@ _FEATURES_CATALOG = [
             "Enforces requested dates & venues first, matches partial names fuzzily, and guards canvas seat clicks.",
         ],
     ),
+    (
+        "DOC MAKER",
+        "Auto Slide & Document Maker",
+        [
+            "Creates styled .pptx decks, .docx reports, vector .pdf handouts & .xlsx workbooks from topics, files, or screen.",
+        ],
+    ),
+    (
+        "REMINDERS",
+        "Persistent Timers & Work Reminders",
+        [
+            "Saves timed tasks in reminders.json (survives restarts) and alerts with a soft 2-note chime & HUD caption.",
+        ],
+    ),
 ]
 
 _VOICE_EXAMPLES = [
@@ -1463,7 +1477,9 @@ _VOICE_EXAMPLES = [
     ("Chats & Files", '"Send resume to Shashank"  •  "Read PAN number without opening"  •  "Send this QR to my number"'),
     ("Multi-Doc Q&A", '"Compare Verisk_resume.pdf and verisk_updated.pdf"  •  "Where is PAN mentioned in Downloads?"'),
     ("Smart Writer", '"Rewrite this Gmail box concisely & politely"  •  "Solve this LeetCode in Python"'),
+    ("Doc Maker", '"Make an 8-slide PPT on RAG"  •  "Make slides from Stockify PDF"  •  "Create Excel budget tracker"'),
     ("Memory Vault", '"Remember Rohit owes me 500"  •  "Who owes me money?"  •  "Forget dinner money"'),
+    ("Reminders", '"Remind me in 10 min to push code"  •  "Remind me at 5:30 PM to join call"  •  "What reminders do I have?"'),
     ("Offline (Dev)", 'Chat: "Open PowerPoint"  •  "Open Verisk PDF"  •  "Battery"  •  Voice (Dev): "Open Notepad"'),
     ("Gestures (Dev)", '"Turn on hand gestures"  •  "Set gesture mute to mic"  •  "Turn off hand gestures"'),
     ("Time-Machine", '"What error did I see 15 min ago?"  •  "Pull back up that GitHub repo"'),
@@ -2312,6 +2328,16 @@ _FEATURES_BENTO: tuple[tuple[str, tuple[int, int, int], str, str, str, tuple[str
         "Enforces requested dates & in-page venue filters first, fuzzy matches partial names & guards canvas seats.",
         ("Auto Date Gate", "Venue Guard", "Canvas Safe"),
     ),
+    (
+        "docs_qa", _CG_RGB["violet"], "DOC MAKER", "Auto Slide & Document Maker",
+        "Generates styled .pptx decks, .docx reports, vector .pdf handouts & .xlsx workbooks via Groq/Gemini.",
+        ("PPTX / DOCX", "PDF / XLSX", "Sticky Progress"),
+    ),
+    (
+        "monitors", _CG_RGB["emerald"], "REMINDERS", "Timers & Work Reminders",
+        "Persists reminders in reminders.json with optional page context, chimes softly & works across restarts.",
+        ("reminders.json", "2-Note Chime", "Snooze / Cancel"),
+    ),
 )
 
 _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...] = (
@@ -2322,7 +2348,9 @@ _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...]
     ("chat_files", _CG_RGB["teal"], "Chats & File Reader", ('"Send resume to Shashank"', '"Send this QR to my number"', '"Read PAN number without opening"')),
     ("docs_qa", _CG_RGB["blue"], "Multi-Doc Compare & Q&A", ('"Compare Verisk_resume.pdf and verisk_updated.pdf"', '"Check where PAN is in Downloads"')),
     ("writer", _CG_RGB["violet"], "Smart Writer & Code Paste", ('"Rewrite this Gmail box concisely & politely"', '"Turn into a recruiter DM"', '"Solve this LeetCode in Python"')),
+    ("docs_qa", _CG_RGB["violet"], "Auto Slide & Document Maker", ('"Make an 8-slide PPT on RAG"', '"Make slides from Stockify PDF"', '"Build Excel budget tracker"')),
     ("router", _CG_RGB["emerald"], "Personal Memory Vault", ('"Remember Rohit owes me 500"', '"Who owes me money?"', '"Rohit paid back"', '"Forget dinner money"')),
+    ("monitors", _CG_RGB["emerald"], "Timers & Work Reminders", ('"Remind me in 10 minutes to push code"', '"Remind me about this at 5:30 PM"', '"What reminders do I have?"')),
     ("system", _CG_RGB["amber"], "Offline Fallback (Under Dev)", ('Chat: "Open PowerPoint"', 'Chat: "Open Verisk PDF"', 'Chat: "Battery"', 'Voice (Dev): "Open Notepad"')),
     ("system", _CG_RGB["amber"], "Hand Gestures (Under Dev)", ('"Turn on hand gestures"', '"Set gesture mute to mic"', '"Turn off hand gestures"')),
     ("recall", _CG_RGB["blue"], "Visual Time-Machine", ('"What error did I see 15 min ago?"', '"What was that Amazon price?"', '"Pull back up that GitHub repo"')),
@@ -4266,9 +4294,11 @@ class _DesktopWorkspacePanel:
                 f"Groq — Search: {mcfg.get('GROQ_SEARCH_MODEL', 'openai/gpt-oss-20b')}  •  "
                 f"Vision: {mcfg.get('GROQ_VISION_MODEL', 'qwen/qwen3.8-27b')}  •  "
                 f"Fast: {mcfg.get('GROQ_FAST_MODEL', 'llama-3.1-8b-instant')}  •  "
-                f"Code: {mcfg.get('GROQ_CODE_MODEL', 'llama-3.3-70b-versatile')}\n"
+                f"Code: {mcfg.get('GROQ_CODE_MODEL', 'llama-3.3-70b-versatile')}  •  "
+                f"Docs Groq: {mcfg.get('DOC_MAKER_GROQ_MODEL', 'openai/gpt-oss-120b,openai/gpt-oss-20b')}\n"
                 f"Providers — X-Ray: {mcfg.get('SCREEN_XRAY_PROVIDER', 'auto')}  •  "
                 f"Writer: {mcfg.get('SMART_WRITER_PROVIDER', 'auto')}  •  "
+                f"Docs: {mcfg.get('DOC_MAKER_PROVIDER', 'auto')}  •  "
                 f"Memory: {mcfg.get('MEMORY_GRAPH_PROVIDER', 'auto')}  •  "
                 f"Helpers: {mcfg.get('LLM_HELPER_PROVIDER', 'gemini')}  •  "
                 f"Offline Voice (Dev): {'On' if str(mcfg.get('OFFLINE_VOICE', '1')).strip() not in ('0', 'false', 'no', 'off') else 'Off'}"

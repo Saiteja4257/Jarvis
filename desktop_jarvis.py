@@ -42,12 +42,14 @@ from PIL import Image, ImageGrab
 import jarvis_config
 import audio_mixer
 import disk_assistant
+import doc_maker
 import file_transform
 import folder_qa
 import hand_gestures
 import llm_router
 import memory_graph
 import offline_commands
+import reminders
 import screen_recall
 import screen_xray
 import smart_snip
@@ -185,6 +187,7 @@ if TYPE_CHECKING:
         _should_route_idle_stop_to_media,
         _stop_ocr_worker,
         _thumb_changed,
+        _tool_cancelled,
         cancel_active_goal,
         capture_screen_jpeg_b64,
         get_som_tags_summary,
@@ -2501,6 +2504,15 @@ async def main(
                         if APP_EXIT.is_set():
                             return False
                         await asyncio.sleep(0.15)
+                    try:
+                        due_off = await asyncio.to_thread(reminders.pop_due_reminders)
+                        for d_off in due_off:
+                            off_msg = f"Reminder: {d_off.get('task', '')}"
+                            if d_off.get("missed_by"):
+                                off_msg += f" (missed by {d_off['missed_by']})"
+                            _offline_status_or_reply(off_msg, persist=False)
+                    except Exception:
+                        pass
                 return False
             finally:
                 mic_task.cancel()
@@ -3459,20 +3471,32 @@ async def main(
                                         pass
                                 tool_timeout = (
                                     26.0 if name == "open_app"
-                                    else (60.0 if name == "execute_goal" else (28.0 if name in ("xray_screen", "compare_disk_files") else (18.0 if name in ("read_disk_file", "smart_snip", "smart_write", "memory_vault") else 9.0)))
+                                    else (60.0 if name == "execute_goal" else (75.0 if name == "create_document" else (28.0 if name in ("xray_screen", "compare_disk_files") else (18.0 if name in ("read_disk_file", "smart_snip", "smart_write", "memory_vault") else 9.0))))
                                 )
                                 t_tool0 = time.monotonic()
                                 img_b64 = None
+                                call_cancel_ev = threading.Event()
                                 try:
                                     res, img_b64 = await asyncio.wait_for(
-                                        asyncio.to_thread(_run_tool_with_turn_token, expected_tok, run_tool, name, args),
+                                        asyncio.to_thread(_run_tool_with_turn_token, expected_tok, run_tool, name, args, cancel_event=call_cancel_ev),
                                         timeout=tool_timeout,
                                     )
                                     if img_b64:
                                         pending_images.append(img_b64)
                                 except asyncio.TimeoutError:
+                                    call_cancel_ev.set()
                                     print(f"[TOOL_TIMEOUT] {name} after {time.monotonic() - t_tool0:.2f}s", flush=True)
-                                    if name == "xray_screen":
+                                    if name == "create_document":
+                                        _report_status("", clear=True)
+                                        res = {
+                                            "ok": False,
+                                            "timeout": True,
+                                            "error": (
+                                                f"Document generation timed out after {int(tool_timeout)}s. "
+                                                "Tell the user generation took too long and ask if they want to retry — do NOT retry automatically."
+                                            ),
+                                        }
+                                    elif name == "xray_screen":
                                         res = {
                                             "ok": False,
                                             "timeout": True,
@@ -4240,10 +4264,46 @@ async def main(
                 async def run_monitors():
                     from collections import deque as _dq_mon
                     pending_ai_events: _dq_mon[dict] = _dq_mon(maxlen=20)
+                    pending_reminders: _dq_mon[dict] = _dq_mon(maxlen=20)
+                    last_rem_check = 0.0
                     while not APP_EXIT.is_set():
                         await asyncio.sleep(0.35)
                         if APP_EXIT.is_set():
                             break
+                        now_rem = time.monotonic()
+                        if (now_rem - last_rem_check) >= 0.9:
+                            last_rem_check = now_rem
+                            try:
+                                due_rems = await asyncio.to_thread(reminders.pop_due_reminders)
+                            except Exception as e_rem:
+                                print(f"[REMINDER_ERR] {e_rem}", flush=True)
+                                due_rems = []
+                            for rem_evt in due_rems:
+                                rem_lbl = f"Reminder: {rem_evt.get('task', '')}"
+                                if rem_evt.get("missed_by"):
+                                    rem_lbl += f" (overdue by {rem_evt['missed_by']})"
+                                print(f"[REMINDER] {rem_lbl}", flush=True)
+                                _report_status(rem_lbl)
+                                pending_reminders.append(rem_evt)
+                        if pending_reminders and not tool_lock.locked() and not reply_chunks and not tool_tasks:
+                            due_r = pending_reminders.popleft()
+                            r_task = str(due_r.get("task") or "").strip()
+                            r_ctx = str(due_r.get("context_title") or "").strip()
+                            r_url = str(due_r.get("context_url") or "").strip()
+                            r_miss = f" (overdue by {due_r['missed_by']})" if due_r.get("missed_by") else ""
+                            r_extra = f" Context: {r_ctx}." if r_ctx else ""
+                            if r_url:
+                                r_extra += f" URL: {r_url}."
+                            rem_prompt = (
+                                f"[REMINDER DUE]{r_miss} Notify the user briefly in 1 short spoken sentence "
+                                f"about their reminder: '{r_task}'.{r_extra}"
+                            )
+                            await ws_send(json.dumps({
+                                "clientContent": {
+                                    "turns": [{"role": "user", "parts": [{"text": rem_prompt}]}],
+                                    "turnComplete": True,
+                                }
+                            }))
                         if pending_ai_events and not tool_lock.locked() and not reply_chunks and not tool_tasks:
                             p_evt = pending_ai_events.popleft()
                             p_rule = p_evt["rule"]

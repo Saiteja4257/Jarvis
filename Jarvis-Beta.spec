@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
 import pathlib
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 block_cipher = None
 
@@ -20,12 +20,14 @@ hiddenimports = [
     "audio_mixer",
     "jarvis_config",
     "disk_assistant",
+    "doc_maker",
     "file_transform",
     "folder_qa",
     "hand_gestures",
     "llm_router",
     "memory_graph",
     "offline_commands",
+    "reminders",
     "pypdf",
     "screen_recall",
     "screen_xray",
@@ -43,6 +45,16 @@ hiddenimports = [
     "PIL.ImageOps",
     "PIL.ImageTk",
     "PIL.PdfImagePlugin",
+    "pptx",
+    "docx",
+    "fpdf",
+    "openpyxl",
+    "lxml",
+    "lxml.etree",
+    "lxml._elementpath",
+    "xlsxwriter",
+    "et_xmlfile",
+    "fonttools",
     "comtypes",
     "comtypes.client",
     "concurrent.futures",
@@ -52,6 +64,7 @@ hiddenimports = [
     "socket",
     "struct",
     "unicodedata",
+    "wave",
     "urllib.error",
     "urllib.parse",
     "urllib.request",
@@ -81,6 +94,13 @@ uia_datas, uia_bins, uia_hidden = collect_all("uiautomation")
 datas += uia_datas
 binaries += uia_bins
 hiddenimports += uia_hidden
+
+# Collect python-pptx and python-docx default XML/template assets
+for _doc_pkg in ("pptx", "docx"):
+    try:
+        datas += collect_data_files(_doc_pkg)
+    except Exception:
+        pass
 
 # Collect sherpa-onnx ONNX runtime binaries (excluding C/C++ dev headers and static .lib files)
 try:
