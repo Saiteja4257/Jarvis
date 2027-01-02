@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-import jarvis_config
+from core import jarvis_config
 
 _URL_OR_WEB_RE = re.compile(
     r"^(?:https?://|www\.)|\b[a-z0-9-]+\.(?:com|in|org|net|io|ai|dev|edu|gov|co)\b",
@@ -216,12 +216,12 @@ def _known_app_names_set() -> set[str]:
 def _collect_start_app_names() -> list[str]:
     names: list[str] = list(_known_app_names_set())
     try:
-        import jarvis_apps  # noqa: F401
+        from core import jarvis_apps  # noqa: F401
     except Exception:
         pass
     try:
         import sys as _sys
-        for mod_name in ("desktop_jarvis", "__main__", "jarvis_apps"):
+        for mod_name in ("desktop_jarvis", "__main__", "core.jarvis_apps", "jarvis_apps"):
             mod = _sys.modules.get(mod_name)
             fn = getattr(mod, "_get_start_apps", None) if mod is not None else None
             if callable(fn):
@@ -563,7 +563,7 @@ def _resolve_non_app_disk_target(
     if not raw_tgt or _is_known_local_app(raw_tgt):
         return tool_name, args, label
     try:
-        import disk_assistant
+        from features import disk_assistant
         q_f = re.sub(r"^(?:my|the)\s+", "", raw_tgt, flags=re.IGNORECASE).strip()
         hits = disk_assistant.search_files(query=q_f, limit=2, allow_semantic=False)
         if hits:

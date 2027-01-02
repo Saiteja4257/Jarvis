@@ -19,10 +19,10 @@ import urllib.request
 from datetime import datetime
 from typing import Any, Callable
 
-import jarvis_config
-import disk_assistant
-import folder_qa
-import llm_router
+from core import jarvis_config
+from features import disk_assistant
+from features import folder_qa
+from features import llm_router
 
 _GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
@@ -307,7 +307,7 @@ def _unique_output_path(dest_dir: str, title: str, ext: str) -> str:
 def _read_clipboard_plain() -> str:
     """Read plain Unicode clipboard text cleanly without importing GUI event loops."""
     try:
-        import smart_writer
+        from features import smart_writer
         return str(smart_writer._read_clipboard_text() or "").strip()
     except Exception:
         return ""

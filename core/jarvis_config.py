@@ -22,6 +22,9 @@ GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models?pag
 GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 
 
+_REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
 class ApiKeyAuthError(RuntimeError):
     """Raised when Gemini rejects all configured API keys."""
 
@@ -32,16 +35,26 @@ def is_frozen() -> bool:
 
 
 def resource_path(filename: str) -> pathlib.Path:
-    """Resolve a bundled read-only asset path across source runs and PyInstaller builds."""
+    """Resolve a bundled read-only asset or core module path across source runs and PyInstaller builds."""
+    rel = str(filename or "").replace("\\", "/").lstrip("/")
     if is_frozen() and hasattr(sys, "_MEIPASS"):
-        candidate = pathlib.Path(sys._MEIPASS) / filename
-        if candidate.exists():
-            return candidate
+        meipass = pathlib.Path(sys._MEIPASS)
+        for sub in (rel, f"assets/{rel}", f"core/{rel}", f"ui/{rel}"):
+            candidate = meipass / sub
+            if candidate.exists():
+                return candidate
+        return meipass / rel
     if is_frozen():
-        exe_candidate = pathlib.Path(sys.executable).resolve().parent / filename
-        if exe_candidate.exists():
-            return exe_candidate
-    return pathlib.Path(__file__).resolve().parent / filename
+        exe_dir = pathlib.Path(sys.executable).resolve().parent
+        for sub in (rel, f"assets/{rel}", f"core/{rel}", f"ui/{rel}"):
+            exe_candidate = exe_dir / sub
+            if exe_candidate.exists():
+                return exe_candidate
+    for sub in (rel, f"assets/{rel}", f"core/{rel}", f"ui/{rel}"):
+        repo_candidate = _REPO_ROOT / sub
+        if repo_candidate.exists():
+            return repo_candidate
+    return _REPO_ROOT / rel
 
 
 def get_user_config_dir() -> pathlib.Path:
@@ -84,7 +97,7 @@ def get_save_env_path() -> pathlib.Path:
         return ws_dir / ".env"
     if is_frozen():
         return get_user_env_path()
-    repo_env = pathlib.Path(__file__).resolve().parent / ".env"
+    repo_env = _REPO_ROOT / ".env"
     try:
         repo_env.parent.mkdir(parents=True, exist_ok=True)
         if repo_env.exists() or os.access(repo_env.parent, os.W_OK):
@@ -104,7 +117,7 @@ def get_env_search_paths() -> list[pathlib.Path]:
             paths.append(ws_dir / ".env")
         paths.append(get_user_env_path())
     else:
-        base_dir = pathlib.Path(__file__).resolve().parent
+        base_dir = _REPO_ROOT
         paths.append(base_dir / ".env")
         paths.append(base_dir / "Aegis" / ".env")
         paths.append(get_user_env_path())
@@ -917,8 +930,8 @@ def _load_dialog_icon(size: int = 44, orb: bool = False):
     except Exception:
         return None
     if orb:
-        png_path = resource_path("Curled Ultramarine Ribbon Mascot.png")
-        src_path = png_path if png_path.exists() else resource_path("jarvis_icon.ico")
+        png_path = resource_path("assets/Curled Ultramarine Ribbon Mascot.png")
+        src_path = png_path if png_path.exists() else resource_path("assets/jarvis_icon.ico")
         if src_path.exists():
             try:
                 with Image.open(src_path) as img:
@@ -934,7 +947,7 @@ def _load_dialog_icon(size: int = 44, orb: bool = False):
                     return ImageTk.PhotoImage(out.resize((size, size), Image.Resampling.LANCZOS))
             except Exception:
                 pass
-    for fname in ("jarvis_icon.ico", "Curled Ultramarine Ribbon Mascot.png"):
+    for fname in ("assets/jarvis_icon.ico", "assets/Curled Ultramarine Ribbon Mascot.png"):
         fpath = resource_path(fname)
         if fpath.exists():
             try:
@@ -1020,7 +1033,7 @@ def show_api_key_setup_dialog(
 
     orb_photo = _load_dialog_icon(px(40), orb=True)
     ico_photo = _load_dialog_icon(44, orb=False)
-    ico_path = resource_path("jarvis_icon.ico")
+    ico_path = resource_path("assets/jarvis_icon.ico")
     if os.name == "nt" and ico_path.exists():
         try:
             win.iconbitmap(default=str(ico_path))
@@ -2074,7 +2087,7 @@ def show_about_dialog(parent: tk.Misc | None = None) -> None:
     win.configure(bg="#0d1117")
     win.resizable(False, False)
 
-    ico_path = resource_path("jarvis_icon.ico")
+    ico_path = resource_path("assets/jarvis_icon.ico")
     if os.name == "nt" and ico_path.exists():
         try:
             win.iconbitmap(default=str(ico_path))

@@ -560,7 +560,7 @@ def save_screenshot(folder: str = "pictures", filename: str = "") -> dict:
     sz = int(os.path.getsize(cand))
 
     try:
-        import disk_assistant
+        from features import disk_assistant
         disk_assistant.invalidate_index(dest_dir)
     except Exception:
         pass

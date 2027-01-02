@@ -18,10 +18,10 @@ if TYPE_CHECKING:
     import threading
     import time
     import uiautomation as auto
-    from jarvis_apps import _fold_ascii, _format_ui_items, _window_browser_key
-    from jarvis_media import _VIDEO_SITE_HINTS, _inspect_player_play_pause, _is_spotify_window, _spotify_norm_title
-    from jarvis_prompts import _fast_model, _planner_model, load_gemini_keys
-    from jarvis_tools import run_tool
+    from core.jarvis_apps import _fold_ascii, _format_ui_items, _window_browser_key
+    from core.jarvis_media import _VIDEO_SITE_HINTS, _inspect_player_play_pause, _is_spotify_window, _spotify_norm_title
+    from core.jarvis_prompts import _fast_model, _planner_model, load_gemini_keys
+    from core.jarvis_tools import run_tool
 
 from functools import lru_cache as _lru_cache
 

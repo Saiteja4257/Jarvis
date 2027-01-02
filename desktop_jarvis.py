@@ -39,22 +39,22 @@ import uiautomation as auto
 import websockets
 from PIL import Image, ImageGrab
 
-import jarvis_config
-import audio_mixer
-import disk_assistant
-import doc_maker
-import file_transform
-import folder_qa
-import hand_gestures
-import llm_router
-import memory_graph
-import offline_commands
-import reminders
-import screen_recall
-import screen_xray
-import smart_snip
-import smart_writer
-import system_controls
+from core import jarvis_config
+from features import audio_mixer
+from features import disk_assistant
+from features import doc_maker
+from features import file_transform
+from features import folder_qa
+from features import hand_gestures
+from features import llm_router
+from features import memory_graph
+from features import offline_commands
+from features import reminders
+from features import screen_recall
+from features import screen_xray
+from features import smart_snip
+from features import smart_writer
+from features import system_controls
 
 _GESTURE_TOGGLE_MIC_CB = None
 
@@ -74,12 +74,12 @@ pyautogui.PAUSE = 0.015
 
 __DJ_NS__ = globals()
 _JARVIS_PART_FILES = (
-    "jarvis_prompts.py",
-    "jarvis_vision.py",
-    "jarvis_apps.py",
-    "jarvis_media.py",
-    "jarvis_monitors.py",
-    "jarvis_tools.py",
+    "core/jarvis_prompts.py",
+    "core/jarvis_vision.py",
+    "core/jarvis_apps.py",
+    "core/jarvis_media.py",
+    "core/jarvis_monitors.py",
+    "core/jarvis_tools.py",
 )
 for _part_name in _JARVIS_PART_FILES:
     _part_path = jarvis_config.resource_path(_part_name)
@@ -88,7 +88,7 @@ for _part_name in _JARVIS_PART_FILES:
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from jarvis_apps import (
+    from core.jarvis_apps import (
         KEY_ALIASES,
         _AMBIGUOUS_RESOLVED_SEQ,
         _LAST_AMBIGUOUS_FILES,
@@ -118,7 +118,7 @@ if TYPE_CHECKING:
         _window_browser_key,
         dismiss_file_chooser,
     )
-    from jarvis_media import (
+    from core.jarvis_media import (
         _CLEAR_SEARCH_TARGETS,
         _FULLSCREEN_TARGETS,
         _SEARCH_BOX_EXPLICIT_TARGETS,
@@ -134,7 +134,7 @@ if TYPE_CHECKING:
         _spotify_norm_title,
         _try_inpage_filter_search,
     )
-    from jarvis_monitors import (
+    from core.jarvis_monitors import (
         _MONITOR_MANAGER,
         _collect_wa_pane_items,
         _extract_monitor_action_steps,
@@ -143,7 +143,7 @@ if TYPE_CHECKING:
         _is_conditional_monitor_request,
         _try_handle_wa_monitor_file_request,
     )
-    from jarvis_prompts import (
+    from core.jarvis_prompts import (
         BLOCK_SIZE,
         GEMINI_API_KEY,
         INPUT_RATE,
@@ -156,8 +156,8 @@ if TYPE_CHECKING:
         _resolve_url,
         load_gemini_keys,
     )
-    from jarvis_tools import run_tool
-    from jarvis_vision import (
+    from core.jarvis_tools import run_tool
+    from core.jarvis_vision import (
         APP_EXIT,
         GOAL_ACTIVE,
         GOAL_CANCEL,
@@ -4754,7 +4754,7 @@ if __name__ == "__main__":
     threading.Thread(target=_ensure_ocr_worker, daemon=True).start()
     ui = None
     try:
-        from overlay import Overlay, Session, run_session
+        from ui.overlay import Overlay, Session, run_session
 
         ui = Overlay(cli_args, Session, run_session)
         ui.start()

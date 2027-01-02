@@ -554,7 +554,7 @@ def _query_gemini_recall(
     parts.append({"text": prompt})
 
     try:
-        import llm_router
+        from features import llm_router
 
         mode_sr, groq_keys_sr = llm_router.route_config("SCREEN_RECALL_PROVIDER")
         if mode_sr in ("groq", "auto"):

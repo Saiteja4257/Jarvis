@@ -19,7 +19,7 @@ import time
 import urllib.request
 from typing import Any, Callable, Sequence
 
-import jarvis_config
+from core import jarvis_config
 
 _HAND_MODEL_NAME = "hand_landmarker.task"
 _FACE_MODEL_NAME = "face_landmarker.task"
@@ -378,7 +378,7 @@ def _toggle_system_mute_coreaudio() -> tuple[bool, bool | None]:
         try:
             import comtypes
             from comtypes import CLSCTX_ALL, COMMETHOD
-            import audio_mixer
+            from features import audio_mixer
 
             class _IAudioEndpointVolume(comtypes.IUnknown):
                 _iid_ = comtypes.GUID("{5CDF2C82-841E-4546-9722-0CF74078229A}")

@@ -414,7 +414,7 @@ _TEXT_SNIPPET_EXTS = frozenset({".txt", ".md", ".csv", ".json", ".py", ".java"})
 
 def _get_embedding_model() -> str:
     try:
-        import jarvis_config
+        from core import jarvis_config
         jarvis_config.apply_env_defaults()
     except Exception:
         pass
@@ -424,7 +424,7 @@ def _get_embedding_model() -> str:
 def _get_reader_models() -> list[str]:
     """Return ordered Gemini models for fast, accurate non-opening binary document/image reading."""
     try:
-        import jarvis_config
+        from core import jarvis_config
         jarvis_config.apply_env_defaults()
     except Exception:
         pass
@@ -440,7 +440,7 @@ def _semantic_search_enabled() -> bool:
 
 def _load_api_keys_fast() -> list[str]:
     try:
-        import jarvis_config
+        from core import jarvis_config
         return jarvis_config.load_gemini_keys()
     except Exception:
         keys = []
@@ -453,7 +453,7 @@ def _load_api_keys_fast() -> list[str]:
 
 def _get_semantic_cache_path() -> pathlib.Path:
     try:
-        import jarvis_config
+        from core import jarvis_config
         return jarvis_config.get_user_config_dir() / "semantic_file_vectors.json"
     except Exception:
         appdata = os.environ.get("APPDATA", "").strip()
@@ -1230,7 +1230,7 @@ _PENDING_ORG_PLAN: dict | None = None
 
 def _get_undo_manifest_path() -> pathlib.Path:
     try:
-        import jarvis_config
+        from core import jarvis_config
         return jarvis_config.get_user_config_dir() / "downloads_organize_undo.json"
     except Exception:
         appdata = os.environ.get("APPDATA", "").strip()
@@ -1885,7 +1885,7 @@ def _read_binary_via_gemini(
     models = _get_reader_models()
     if mime.startswith("image/"):
         try:
-            import llm_router
+            from features import llm_router
 
             mode_di, groq_keys_di = llm_router.route_config("DISK_IMAGE_PROVIDER")
             if mode_di in ("groq", "auto"):

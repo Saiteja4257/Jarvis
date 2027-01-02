@@ -18,8 +18,8 @@ from tkinter import messagebox
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageTk
 
-import jarvis_config
-import layered_window
+from core import jarvis_config
+from ui import layered_window
 
 WIDTH = 120
 HEIGHT = 132
@@ -37,7 +37,7 @@ CHAT_X, CHAT_Y = 588, PILL_CY
 MENU_X, MENU_Y = 632, PILL_CY
 CLOSE_X, CLOSE_Y = 676, PILL_CY
 MASCOT_SIZE = 115
-MASCOT_PATH = jarvis_config.resource_path("Curled Ultramarine Ribbon Mascot.png")
+MASCOT_PATH = jarvis_config.resource_path("assets/Curled Ultramarine Ribbon Mascot.png")
 
 
 def _outer_bg_mask(cand: np.ndarray) -> np.ndarray:
@@ -1859,7 +1859,7 @@ def _apply_desktop_app_chrome(
         return None
     try:
         try:
-            ico = jarvis_config.resource_path("jarvis_icon.ico")
+            ico = jarvis_config.resource_path("assets/jarvis_icon.ico")
             if ico.exists():
                 win.iconbitmap(default=str(ico))
         except Exception:
@@ -6551,7 +6551,7 @@ class Overlay:
 
         def _open_worker() -> None:
             try:
-                import disk_assistant
+                from features import disk_assistant
                 res = disk_assistant.open_file_on_disk(fpath)
                 msg = f"Opened {fname}" if res.get("ok") else str(res.get("error") or f"Could not open {fname}")
             except Exception as exc:
@@ -6695,7 +6695,7 @@ class Overlay:
         def _worker():
             res: dict = {}
             try:
-                import hand_gestures as _hg
+                from features import hand_gestures as _hg
                 dj = _get_desktop_jarvis()
                 if want_enable:
                     run_fn = getattr(dj, "run_tool", None) if dj is not None else None

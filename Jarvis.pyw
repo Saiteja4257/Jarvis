@@ -4,7 +4,7 @@ import sys
 import traceback
 from tkinter import messagebox
 
-import jarvis_config
+from core import jarvis_config
 
 jarvis_config.setup_windowless_logging()
 
@@ -52,7 +52,7 @@ def launch():
 
     import threading
     import desktop_jarvis
-    from overlay import Overlay, Session, run_session
+    from ui.overlay import Overlay, Session, run_session
 
     threading.Thread(target=desktop_jarvis._ensure_ocr_worker, daemon=True).start()
 

@@ -5,28 +5,28 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from PIL import Image, ImageGrab
-    import audio_mixer
+    from features import audio_mixer
     import ctypes
-    import disk_assistant
-    import doc_maker
-    import file_transform
-    import folder_qa
-    import hand_gestures
-    import memory_graph
+    from features import disk_assistant
+    from features import doc_maker
+    from features import file_transform
+    from features import folder_qa
+    from features import hand_gestures
+    from features import memory_graph
     import os
     import pyautogui
     import re
-    import reminders
-    import screen_recall
-    import screen_xray
-    import smart_snip
-    import smart_writer
+    from features import reminders
+    from features import screen_recall
+    from features import screen_xray
+    from features import smart_snip
+    from features import smart_writer
     import subprocess
-    import system_controls
+    from features import system_controls
     import time
     import uiautomation as auto
     import webbrowser
-    from jarvis_apps import (
+    from core.jarvis_apps import (
         KEY_ALIASES,
         _APP_PROC_ALIASES,
         _BROWSER_SPECS,
@@ -66,7 +66,7 @@ if TYPE_CHECKING:
         dismiss_file_chooser,
         resolve_ambiguous_file_choice,
     )
-    from jarvis_media import (
+    from core.jarvis_media import (
         _AUDIO_CONTROL_WORDS,
         _CLEAR_SEARCH_TARGETS,
         _CLOSE_OVERLAY_TARGETS,
@@ -114,7 +114,7 @@ if TYPE_CHECKING:
         _wait_for_fullscreen_state,
         _wv2_doc_edit_needs_clear,
     )
-    from jarvis_monitors import (
+    from core.jarvis_monitors import (
         _FILE_DIALOG_SKIP_TARGETS,
         _LAST_USER_UTTERANCE,
         _delete_chat_message_fast,
@@ -125,7 +125,7 @@ if TYPE_CHECKING:
         _run_manage_monitors,
         _try_submit_file_open_dialog,
     )
-    from jarvis_prompts import (
+    from core.jarvis_prompts import (
         ALLOWED_APPS,
         _fast_model,
         _is_explicit_web_request,
@@ -134,7 +134,7 @@ if TYPE_CHECKING:
         _resolve_url,
         load_gemini_keys,
     )
-    from jarvis_vision import (
+    from core.jarvis_vision import (
         APP_EXIT,
         TURN_ABORT,
         _BROWSER_CHROME_ALIAS_MAP,

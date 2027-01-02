@@ -3,10 +3,10 @@
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    import jarvis_config
+    from core import jarvis_config
     import os
     import re
-    from jarvis_apps import _browser_key_for_name
+    from core.jarvis_apps import _browser_key_for_name
 
 INPUT_RATE = 16000
 OUTPUT_RATE = 24000

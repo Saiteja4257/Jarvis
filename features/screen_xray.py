@@ -56,7 +56,7 @@ _LAST_XRAY_RESULT: dict[str, Any] = {}
 def _get_env_setting(key: str, default: str = "") -> str:
     """Resolve an editable setting dynamically from .env / os.environ without caching old values."""
     try:
-        import jarvis_config
+        from core import jarvis_config
 
         return jarvis_config.get_env_setting(key, default)
     except Exception:
@@ -69,7 +69,7 @@ def _get_env_setting(key: str, default: str = "") -> str:
 def _load_groq_api_keys() -> list[str]:
     """Return all configured GROQ_API_KEY* values from live .env files and environment variables."""
     try:
-        import jarvis_config
+        from core import jarvis_config
 
         keys = jarvis_config.load_groq_keys()
         if keys:
@@ -164,7 +164,7 @@ def _capture_screen_context(
     window_title = ""
     page_url = ""
     try:
-        import screen_recall
+        from features import screen_recall
 
         hwnd, window_title = screen_recall._foreground_hwnd_and_title()
         page_url = screen_recall._read_foreground_browser_url(hwnd, window_title)

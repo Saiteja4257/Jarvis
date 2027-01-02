@@ -15,8 +15,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-import jarvis_config
-import llm_router
+from core import jarvis_config
+from features import llm_router
 
 _DEFAULT_DIMS = 256
 _MAX_MEMORIES = 2000

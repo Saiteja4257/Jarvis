@@ -18,8 +18,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable
 
-import disk_assistant
-import llm_router
+from features import disk_assistant
+from features import llm_router
 
 _GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 

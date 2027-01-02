@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-import jarvis_config
+from core import jarvis_config
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 

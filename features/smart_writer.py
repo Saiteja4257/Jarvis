@@ -14,8 +14,8 @@ from typing import Any, Callable
 import pyautogui
 import uiautomation as auto
 
-import jarvis_config
-import llm_router
+from core import jarvis_config
+from features import llm_router
 
 DEFAULT_GROQ_CODE_MODEL = "llama-3.3-70b-versatile"
 

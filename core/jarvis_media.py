@@ -10,8 +10,8 @@ if TYPE_CHECKING:
     import re
     import time
     import uiautomation as auto
-    from jarvis_apps import _fold_ascii, _format_ui_items, _type_unicode_text, _window_browser_key, _window_class_and_exe
-    from jarvis_vision import (
+    from core.jarvis_apps import _fold_ascii, _format_ui_items, _type_unicode_text, _window_browser_key, _window_class_and_exe
+    from core.jarvis_vision import (
         _DOC_ROOT_TLS,
         _SEARCH_INPUT_HINTS,
         _abort_wait,

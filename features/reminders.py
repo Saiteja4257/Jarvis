@@ -20,7 +20,7 @@ import wave
 
 import numpy as np
 
-import jarvis_config
+from core import jarvis_config
 
 _STORE_LOCK = threading.RLock()
 _CHIME_LOCK = threading.Lock()

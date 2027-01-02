@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import asyncio
     import ctypes
-    import jarvis_config
+    from core import jarvis_config
     import json
     import os
     import pathlib
@@ -16,8 +16,8 @@ if TYPE_CHECKING:
     import threading
     import time
     import uiautomation as auto
-    from jarvis_prompts import _resolve_url
-    from jarvis_vision import (
+    from core.jarvis_prompts import _resolve_url
+    from core.jarvis_vision import (
         APP_EXIT,
         INTERACTIVE_TYPES,
         TURN_ABORT,
