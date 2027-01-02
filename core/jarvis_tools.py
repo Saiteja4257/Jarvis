@@ -778,11 +778,23 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             merged_res["tags"] = som_t_tags
         return merged_res, som_t_img
     if name == "find_disk_files":
+        from ui.hologram_view import parse_recent_hologram_intent
+
         q_f = str(args.get("query") or "")
         ft_f = str(args.get("file_type") or "")
         tf_f = str(args.get("time_filter") or "")
         fld_f = str(args.get("folder") or "")
         lim_f = int(args.get("limit") or 8)
+        holo_args = parse_recent_hologram_intent(
+            _LAST_USER_UTTERANCE,
+            query=q_f,
+            file_type=ft_f,
+            time_filter=tf_f,
+            folder=fld_f,
+            limit=lim_f,
+        )
+        if holo_args is not None:
+            return run_tool("hologram_files", holo_args)
         want_open = bool(args.get("open_first"))
         explicit_no_open = bool(re.search(r"\b(?:without\s+open(?:ing)?|don'?t\s+open|do\s+not\s+open)\b", _LAST_USER_UTTERANCE.lower()))
         if want_open and explicit_no_open:

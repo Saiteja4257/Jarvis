@@ -446,7 +446,16 @@ def parse_offline_command(raw_text: str) -> tuple[str, dict[str, Any], str] | No
     if m_fg and "all" not in low:
         return "memory_vault", {"action": "forget", "query": m_fg.group(1).strip()}, "Memory removed"
 
-    # 4. Offline Disk Search, Downloads Preview & Smart Snip
+    # 4. Offline Disk Search, Hologram Recent Files, Downloads Preview & Smart Snip
+    try:
+        from ui.hologram_view import parse_recent_hologram_intent
+        holo_off = parse_recent_hologram_intent(cmd, allow_nav=True)
+        if holo_off is not None:
+            act_h = holo_off.get("action") or "show"
+            lbl_h = "Closed Hologram View" if act_h == "close" else ("Hologram View" if act_h == "show" else f"Hologram {act_h}")
+            return "hologram_files", holo_off, lbl_h
+    except Exception:
+        pass
     if re.match(r"^(?:preview\s+)?(?:clean\s*up|organize)\s+downloads$", low):
         return "organize_downloads", {"action": "preview"}, "Downloads preview"
     m_find = re.match(r"^(?:find|locate)\s+(?:my\s+)?(.+)$", low)
@@ -527,6 +536,15 @@ def _format_offline_result(tool_name: str, args: dict[str, Any], label: str, res
             return f"[OFFLINE] {len(mems)} saved memories (top: {mems[0].get('fact')})."
         if act == "save":
             return f"[OFFLINE] Saved {res.get('saved_count', 1)} item(s) to memory."
+
+    if tool_name == "hologram_files":
+        act_h = str(res.get("action") or args.get("action") or "show")
+        if act_h == "close":
+            return "[OFFLINE] Closed Hologram File View."
+        if act_h in ("next", "prev", "focus"):
+            return f"[OFFLINE] Hologram View ({act_h})."
+        cnt_h = int(res.get("count") or 0)
+        return f"[OFFLINE] Hologram File View open ({cnt_h} recent file{'s' if cnt_h != 1 else ''})."
 
     if tool_name in ("find_disk_files", "open_app"):
         if res.get("ambiguous") and res.get("matches"):
@@ -664,6 +682,10 @@ def build_offline_voice_phrases(app_names: list[str] | tuple[str, ...] = ()) -> 
         "next track",
         "previous track",
         "who owes me money",
+        "open my recent files",
+        "show my recent files",
+        "show hologram view",
+        "close hologram",
         "quit jarvis",
     ]
     for pct in (10, 20, 30, 40, 50, 60, 70, 80, 90, 100):

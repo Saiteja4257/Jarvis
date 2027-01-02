@@ -12,6 +12,7 @@ import ctypes as ct
 from ctypes import wintypes as wt
 import math
 import os
+import re
 import threading
 import time
 import tkinter as tk
@@ -370,6 +371,100 @@ def load_recent_hologram_files(
     if not query.strip():
         hits.sort(key=lambda x: -float(x.get("mtime") or 0.0))
     return hits[:cap]
+
+
+_HOLO_EXCLUDED_ACTION_RE = re.compile(
+    r"\b(?:without\s+open(?:ing)?|read|summari[sz]e|explain|compare|diff|delete|remove|clean\s*up|organize|compress|shrink|convert|send|share|paste|attach|upload)\b",
+    re.I,
+)
+_HOLO_BROWSE_RE = re.compile(
+    r"\b(?:"
+    r"(?:open|show|display|view|list|browse|see|launch)\s+(?:all\s+|me\s+)?(?:my\s+|the\s+)?(?:hologram(?:\s+file)?\s+view|(?:recent|latest|newest|today'?s)\s+(?:files|documents|docs|pdfs?|ppts?|slides|images|photos|screenshots|downloads|items)|(?:files|downloads)\s+(?:i\s+|we\s+)?(?:opened|downloaded|saved|edited|used)?\s*(?:recently|today))"
+    r"|what\s+(?:are|were)\s+(?:my\s+|the\s+)?(?:recent|latest|newest)\s+(?:files|documents|docs|pdfs?|ppts?|slides|images|photos|screenshots|downloads)"
+    r"|(?:my\s+)?(?:recent|latest|newest)\s+(?:files|downloads)"
+    r"|hologram(?:\s+file)?\s+view"
+    r")\b",
+    re.I,
+)
+_HOLO_GENERIC_WORDS = frozenset({
+    "all", "are", "browse", "can", "could", "display", "doc", "docs", "document", "documents",
+    "download", "downloaded", "downloads", "edited", "file", "files", "find", "folder", "from",
+    "hologram", "i", "image", "images", "in", "items", "just", "last", "latest", "list", "look",
+    "me", "my", "newest", "now", "of", "on", "open", "opened", "orbit", "pdf", "pdfs", "photo",
+    "photos", "pic", "pics", "picture", "pictures", "please", "ppt", "ppts", "presentation",
+    "presentations", "recent", "recently", "saved", "screenshot", "screenshots", "see", "show",
+    "slides", "the", "these", "this", "today", "todays", "used", "view", "we", "week", "were",
+    "what", "whats", "with", "you",
+})
+
+
+def parse_recent_hologram_intent(
+    utterance: str,
+    *,
+    query: str = "",
+    file_type: str = "",
+    time_filter: str = "",
+    folder: str = "",
+    limit: int = 8,
+    allow_nav: bool = False,
+) -> dict[str, Any] | None:
+    """Detect natural 'open/show my recent files' browsing intents for HologramFileView without breaking named-file open."""
+    raw = " ".join(str(utterance or "").strip().split())
+    if not raw:
+        return None
+    low = raw.lower()
+    if _HOLO_EXCLUDED_ACTION_RE.search(low):
+        return None
+
+    if allow_nav:
+        if re.match(r"^(?:close|hide|exit|dismiss)\s+(?:the\s+)?hologram(?:\s+(?:file\s+)?view)?$", low):
+            return {"action": "close"}
+        if re.match(r"^(?:(?:spin|scroll|go|move)\s+)?(?:hologram\s+)?(?:next|right)(?:\s+card)?$", low):
+            return {"action": "next"}
+        if re.match(r"^(?:(?:spin|scroll|go|move)\s+)?(?:hologram\s+)?(?:prev(?:ious)?|back|left)(?:\s+card)?$", low):
+            return {"action": "prev"}
+
+    if not _HOLO_BROWSE_RE.search(low):
+        return None
+
+    # Keep specific named file lookups ('open my recent resume', 'open Verisk PDF') on normal find_disk_files unless user asked for hologram
+    explicit_holo = ("hologram" in low)
+    if not explicit_holo:
+        for txt in (low, str(query or "").lower()):
+            tokens = [t.strip("'") for t in re.findall(r"[a-z0-9']+", txt)]
+            specific = [t for t in tokens if t and t not in _HOLO_GENERIC_WORDS and t not in ("desktop", "documents", "pictures", "videos", "music")]
+            if specific:
+                return None
+
+    ft = str(file_type or "").strip().lower()
+    if not ft:
+        if re.search(r"\bpdfs?\b", low):
+            ft = "pdf"
+        elif re.search(r"\b(?:ppts?|slides|presentations?)\b", low):
+            ft = "ppt"
+        elif re.search(r"\bscreenshots?\b", low):
+            ft = "screenshot"
+        elif re.search(r"\b(?:images?|photos?|pics?|pictures?)\b", low):
+            ft = "image"
+        elif re.search(r"\b(?:docs?|documents?)\b", low):
+            ft = "word"
+
+    fld = str(folder or "").strip()
+    if not fld:
+        for f_name in ("Downloads", "Documents", "Desktop", "Pictures", "Videos", "Music"):
+            if re.search(rf"\b{f_name.lower()}\b", low):
+                fld = f_name
+                break
+
+    tf = str(time_filter or "").strip().lower() or ("today" if re.search(r"\btoday'?s?\b", low) else "recent")
+    return {
+        "action": "show",
+        "query": str(query or "").strip() if explicit_holo else "",
+        "file_type": ft,
+        "time_filter": tf,
+        "folder": fld,
+        "limit": max(1, min(8, int(limit or 8))),
+    }
 
 
 class HologramFileView:
