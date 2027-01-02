@@ -919,6 +919,31 @@ TOOLS = [
                 },
             },
             {
+                "name": "hologram_files",
+                "description": (
+                    "Opt-in Hologram File View: floats recent or matching local files as translucent 3D-tilted cards "
+                    "arranged in a scrollable orbital carousel below the mascot. Use ONLY when the user explicitly asks "
+                    "for hologram view, hologram file view, orbital file carousel, or visual recent-file orbit. "
+                    "Supports showing recent/filtered files or spinning/focusing/closing an open hologram view."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {
+                            "type": "STRING",
+                            "description": "One of: 'show' (default), 'next', 'prev', 'focus', or 'close'.",
+                        },
+                        "query": {"type": "STRING", "description": "Optional filename/keyword filter."},
+                        "file_type": {"type": "STRING", "description": "Optional category: 'pdf', 'ppt', 'word', 'excel', 'image', 'screenshot', 'code', 'zip'."},
+                        "time_filter": {"type": "STRING", "description": "Optional recency window: 'recent' (default), 'today', 'yesterday', 'week', 'month'."},
+                        "folder": {"type": "STRING", "description": "Optional folder filter: 'Downloads', 'Documents', 'Desktop', 'Pictures'."},
+                        "index": {"type": "INTEGER", "description": "1-based card index to bring to front when action='focus'."},
+                        "limit": {"type": "INTEGER", "description": "Optional card count (1 to 8, default 8)."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
                 "name": "quit_jarvis",
                 "description": (
                     "Terminate and close Jarvis completely when the user asks you to quit, exit, shut down, or terminate yourself."
@@ -960,6 +985,7 @@ SYSTEM_INSTRUCTION = (
     "17. OPT-IN WEBCAM HAND GESTURES: Off by default (`HAND_GESTURES=0`, toggled from Menu or voice). Only when the user asks to turn on/enable/start, turn off/stop, toggle, or check webcam hand gestures (or set finger-on-lips mute target `'system'` vs `'mic'`), call `hand_gestures(action=...)` directly without changing any webcam hardware yourself.\n"
     "18. AUTO SLIDE & DOCUMENT MAKER (`create_document`): Whenever the user asks to CREATE/MAKE/GENERATE a PowerPoint presentation/slides (`.pptx`), Word document/report (`.docx`), PDF report/handout (`.pdf`), or Excel workbook/tracker/sheet (`.xlsx`) from a topic, local report/PDF, comparison files, clipboard, or open screen ('Make slides from this report', 'Create an 8-slide PPT on RAG', 'Build a Word report / PDF / Excel budget sheet'), ALWAYS call `create_document(...)` directly instead of manually opening PowerPoint/Word/Excel and typing slide-by-slide! Set `source_query` when referencing a local file, `include_screen=true` when referencing the open screen/article, `use_web_search=true` for recent statistics/news topics, and `send_to`/`app` if also asked to share it right away. Keep using `smart_write` for rewriting/typing directly inside Gmail, LinkedIn, Slack, or LeetCode.\n"
     "19. TIMED REMINDERS & COUNTDOWN TIMERS (`reminder`): Whenever the user asks to be reminded after a delay or at a clock time ('Remind me in 5 minutes to...', 'Set a 20 minute timer', 'Remind me at 6 PM to...', 'Remind me about this later in 10 min', 'What reminders do I have?', 'Cancel/snooze my reminder'), ALWAYS call `reminder(...)` directly (use `include_context=true` if they say 'this' referring to the open page/work). Keep `memory_vault` strictly for passive facts without timer alerts.\n"
+    "20. HOLOGRAM FILE VIEW (`hologram_files`): Opt-in visual 3D carousel of recent files triggered from Menu or explicit voice/chat ('Show hologram view', 'Open hologram file view', 'Show recent PDFs in hologram', 'Spin hologram next', 'Close hologram'). NEVER replace normal `find_disk_files(open_first=true)` file-opening commands with `hologram_files` unless the user asks for hologram view.\n"
     "Never guess or fabricate anything you cannot clearly see or read."
 )
 

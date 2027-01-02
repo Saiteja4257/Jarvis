@@ -1375,6 +1375,7 @@ _LAST_FAILED_CLOSE_TARGET = ""
 
 _STATUS_CALLBACK = None
 _FILE_CHOOSER_CALLBACK = None
+_HOLOGRAM_VIEW_CALLBACK = None
 _FILE_CHOOSER_LOCK = threading.Lock()
 _LAST_AMBIGUOUS_FILES: dict | None = None
 _AMBIGUOUS_RESOLVED_SEQ = 0
@@ -1449,6 +1450,18 @@ def dismiss_file_chooser(*, chosen_path: str = "", clear_ambiguous: bool = True)
             cb(None)
         except Exception:
             pass
+
+
+def _emit_hologram_view(payload: dict | None) -> bool:
+    """Publish interactive Hologram File View actions to the desktop overlay cleanly."""
+    cb = _HOLOGRAM_VIEW_CALLBACK
+    if cb is None:
+        return False
+    try:
+        cb(dict(payload) if isinstance(payload, dict) else None)
+        return True
+    except Exception:
+        return False
 
 
 def resolve_ambiguous_file_choice(

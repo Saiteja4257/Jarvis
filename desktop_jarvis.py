@@ -193,6 +193,7 @@ if TYPE_CHECKING:
         get_som_tags_summary,
     )
     _FILE_CHOOSER_CALLBACK: Any
+    _HOLOGRAM_VIEW_CALLBACK: Any
     _LAST_FS_INTENT: str
     _LAST_MEDIA_INTENT: str
     _LAST_MEDIA_TOGGLE_INTENT: str
@@ -2251,9 +2252,10 @@ async def main(
     text_input_queue=None,
     on_user_text=None,
     on_file_chooser=None,
+    on_hologram_view=None,
     on_toggle_mic=None,
 ):
-    global _STATUS_CALLBACK, _FILE_CHOOSER_CALLBACK, _GESTURE_TOGGLE_MIC_CB
+    global _STATUS_CALLBACK, _FILE_CHOOSER_CALLBACK, _HOLOGRAM_VIEW_CALLBACK, _GESTURE_TOGGLE_MIC_CB
     APP_EXIT.clear()
     TURN_ABORT.clear()
 
@@ -2270,6 +2272,7 @@ async def main(
 
     _STATUS_CALLBACK = _status_reply_cb if on_reply is not None else None
     _FILE_CHOOSER_CALLBACK = on_file_chooser
+    _HOLOGRAM_VIEW_CALLBACK = on_hologram_view
     _GESTURE_TOGGLE_MIC_CB = on_toggle_mic
     def _warm_disk_and_semantic() -> None:
         try:
@@ -4730,6 +4733,7 @@ async def main(
         dismiss_file_chooser()
         _STATUS_CALLBACK = None
         _FILE_CHOOSER_CALLBACK = None
+        _HOLOGRAM_VIEW_CALLBACK = None
         _GESTURE_TOGGLE_MIC_CB = None
         mic_stream.stop()
         mic_stream.close()

@@ -36,6 +36,7 @@ hiddenimports = [
     "features.smart_writer",
     "features.system_controls",
     "ui",
+    "ui.hologram_view",
     "ui.layered_window",
     "ui.overlay",
     "desktop_jarvis",

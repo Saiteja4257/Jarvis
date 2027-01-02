@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         _check_safe_alt_f4,
         _clean_typed_text,
         _emit_file_chooser,
+        _emit_hologram_view,
         _finalize_open_result,
         _find_app_window,
         _find_browser_exe,
@@ -1114,6 +1115,50 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             if dm_open or dm_send_to or dm_app:
                 return res_dm, capture_screen_jpeg_b64(grid=False)
         return res_dm, None
+    if name == "hologram_files":
+        act_h = str(args.get("action") or "show").strip().lower()
+        if act_h in ("close", "hide"):
+            return {"ok": True, "action": "close", "hologram_shown": _emit_hologram_view({"action": "close"})}, None
+        if act_h in ("next", "prev", "spin_next", "spin_prev"):
+            norm_act = "prev" if "prev" in act_h else "next"
+            return {"ok": True, "action": norm_act, "hologram_shown": _emit_hologram_view({"action": norm_act})}, None
+        if act_h == "focus":
+            try:
+                idx_h = max(1, int(args.get("index") or 1))
+            except Exception:
+                idx_h = 1
+            return {"ok": True, "action": "focus", "index": idx_h, "hologram_shown": _emit_hologram_view({"action": "focus", "index": idx_h})}, None
+
+        from ui.hologram_view import load_recent_hologram_files
+
+        hq = str(args.get("query") or "").strip()
+        hft = str(args.get("file_type") or "").strip()
+        htf = str(args.get("time_filter") or "recent").strip()
+        hfld = str(args.get("folder") or "").strip()
+        try:
+            hlim = max(1, min(8, int(args.get("limit") or 8)))
+        except Exception:
+            hlim = 8
+        hits_h = load_recent_hologram_files(query=hq, file_type=hft, time_filter=htf, folder=hfld, limit=hlim)
+        if not hits_h:
+            return {"ok": False, "count": 0, "matches": [], "error": f"No recent files found for '{hq or hft or hfld or 'recent'}'."}, None
+        shown_h = _emit_hologram_view({
+            "action": "show",
+            "query": hq,
+            "file_type": hft,
+            "time_filter": htf,
+            "folder": hfld,
+            "matches": [dict(x) for x in hits_h],
+        })
+        numbered_h = [{"choice": i, "name": x.get("name"), "path": x.get("path"), "ext": x.get("ext")} for i, x in enumerate(hits_h, 1)]
+        return {
+            "ok": True,
+            "action": "show",
+            "count": len(numbered_h),
+            "hologram_shown": shown_h,
+            "matches": numbered_h,
+            "note": "Hologram File View is open on screen. Do NOT open files automatically unless the user clicks a card or asks for a specific number.",
+        }, None
     if name == "reminder":
         def _rem_ctx_url() -> str:
             try:

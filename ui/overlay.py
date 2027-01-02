@@ -20,22 +20,24 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, 
 
 from core import jarvis_config
 from ui import layered_window
+from ui.hologram_view import HologramFileView
 
 WIDTH = 120
 HEIGHT = 132
-PILL_WIDTH = 708
-EXPANDED_WIDTH = 740
+PILL_WIDTH = 536
+EXPANDED_WIDTH = 568
 PAD_X = (EXPANDED_WIDTH - PILL_WIDTH) // 2
 PILL_CY = HEIGHT // 2
 CAPTION_TOP = 8 + HEIGHT - 2
 CAPTION_MAX_W = 580
 SCALE = 4
-MIC_X, MIC_Y = 40, PILL_CY
-SPEAKER_X, SPEAKER_Y = 88, PILL_CY
-LIVE_RECT = (414, PILL_CY - 20, 552, PILL_CY + 20)
-CHAT_X, CHAT_Y = 588, PILL_CY
-MENU_X, MENU_Y = 632, PILL_CY
-CLOSE_X, CLOSE_Y = 676, PILL_CY
+MIC_X, MIC_Y = 52, PILL_CY
+SPEAKER_X, SPEAKER_Y = 114, PILL_CY
+LIVE_X, LIVE_Y = 176, PILL_CY
+LIVE_RECT = (LIVE_X - 22, PILL_CY - 22, LIVE_X + 22, PILL_CY + 22)
+CHAT_X, CHAT_Y = 360, PILL_CY
+MENU_X, MENU_Y = 422, PILL_CY
+CLOSE_X, CLOSE_Y = 484, PILL_CY
 MASCOT_SIZE = 115
 MASCOT_PATH = jarvis_config.resource_path("assets/Curled Ultramarine Ribbon Mascot.png")
 
@@ -468,110 +470,352 @@ def _draw_hd_text(target: Image.Image, xy, text: str, font_spec, fill_rgb: tuple
     target.alpha_composite(fg)
 
 
-@lru_cache(maxsize=128)
-def _pill_backdrop_1x(width: int, alpha_scale: float = 1.0):
-    """4x-supersampled matte dark charcoal (#1c1c1c) 3D bar matching the reference theme."""
-    hi_w, hi_h = width * SCALE, HEIGHT * SCALE
-    layer = Image.new("RGBA", (hi_w, hi_h))
+def _sdf_pill_pixel(
+    x: int,
+    y: int,
+    cx: float,
+    cy: float,
+    ix: float,
+    iy: float,
+    r: float,
+    y0: float,
+    h_box: float,
+    stops,
+    rim_rgb: tuple[int, int, int],
+    top_rim_a: float,
+    mid_rim_a: float,
+    bot_rim_a: float,
+    rim_w: float,
+    sub: int,
+) -> tuple[tuple[int, int, int, int], int]:
+    """Evaluate 8x8 subpixel-integrated RGBA color and exterior alpha mask for a rounded pill pixel."""
+    py_c = y + 0.5
+    t_y = max(0.0, min(1.0, (py_c - y0) / h_box))
 
-    shadow = Image.new("RGBA", (hi_w, hi_h))
-    ImageDraw.Draw(shadow).rounded_rectangle(
-        (4*SCALE, (PILL_CY - 28)*SCALE, hi_w - 4*SCALE, (PILL_CY + 32)*SCALE), 30*SCALE,
-        fill=(0, 0, 0, round(150 * alpha_scale)),
-    )
-    layer.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(radius=2.5*SCALE)))
+    # Interpolate body gradient at pixel row
+    fr, fg, fb, fa = (float(v) for v in stops[-1][1])
+    for i in range(len(stops) - 1):
+        t0, c0 = stops[i]
+        t1, c1 = stops[i + 1]
+        if t_y <= t1:
+            u = 0.0 if t1 == t0 else (t_y - t0) / (t1 - t0)
+            fr = c0[0] + (c1[0] - c0[0]) * u
+            fg = c0[1] + (c1[1] - c0[1]) * u
+            fb = c0[2] + (c1[2] - c0[2]) * u
+            fa = c0[3] + (c1[3] - c0[3]) * u
+            break
 
-    ImageDraw.Draw(layer).rounded_rectangle(
-        (4*SCALE, (PILL_CY - 30)*SCALE, hi_w - 4*SCALE, (PILL_CY + 30)*SCALE), 30*SCALE,
-        fill=(24, 24, 24, 255),
-    )
-    _draw_bevel_pill(
-        layer,
-        (5*SCALE, (PILL_CY - 29)*SCALE, hi_w - 5*SCALE, (PILL_CY + 29)*SCALE),
-        29 * SCALE,
-        stops=[
-            (0.0, (32, 32, 34, 255)),
-            (0.35, (28, 28, 28, 255)),
-            (1.0, (24, 24, 24, 255)),
-        ],
-        top_rim_alpha=64,
-        bot_rim_alpha=18,
-        rim_rgb=(82, 82, 88),
-    )
-    out = layer.convert("RGBa").resize((width, HEIGHT), Image.Resampling.LANCZOS).convert("RGBA")
-    if alpha_scale < 0.99:
-        out.putalpha(out.getchannel("A").point(lambda p: round(p * alpha_scale)))
-    return out
+    if t_y <= 0.45:
+        ra_u = t_y / 0.45
+        ra = (top_rim_a + (mid_rim_a - top_rim_a) * ra_u) / 255.0
+    else:
+        ra_u = (t_y - 0.45) / 0.55
+        ra = (mid_rim_a + (bot_rim_a - mid_rim_a) * ra_u) / 255.0
+
+    # Quick center SDF accept/reject before subpixel integration
+    qx0 = abs((x + 0.5) - cx) - ix
+    qy0 = abs(py_c - cy) - iy
+    sd0 = math.hypot(max(qx0, 0.0), max(qy0, 0.0)) + min(max(qx0, qy0), 0.0) - r
+    if sd0 > 1.5:
+        return (0, 0, 0, 0), 0
+    if sd0 < -(rim_w + 1.5):
+        return (round(fr), round(fg), round(fb), round(fa)), 255
+
+    inv_sub = 1.0 / sub
+    inv_samples = 1.0 / (sub * sub)
+    fill_acc = 0.0
+    rim_acc = 0.0
+    for sy in range(sub):
+        sy_pos = y + (sy + 0.5) * inv_sub
+        qy = abs(sy_pos - cy) - iy
+        my = qy if qy > 0.0 else 0.0
+        for sx in range(sub):
+            sx_pos = x + (sx + 0.5) * inv_sub
+            qx = abs(sx_pos - cx) - ix
+            mx = qx if qx > 0.0 else 0.0
+            inside = qx if qx > qy else qy
+            if inside > 0.0:
+                inside = 0.0
+            sd = math.hypot(mx, my) + inside - r
+            if sd <= 0.0:
+                fill_acc += 1.0
+                if sd >= -rim_w:
+                    rim_acc += 1.0
+
+    f_cov = fill_acc * inv_samples
+    mask_byte = min(255, round(f_cov * 255.0))
+    if f_cov <= 0.0:
+        return (0, 0, 0, 0), 0
+
+    r_cov = rim_acc * inv_samples
+    a_base = fa / 255.0
+    r_eff = ra * (r_cov / f_cov)
+    out_a_norm = r_eff + a_base * (1.0 - r_eff)
+    if out_a_norm <= 1e-6:
+        return (0, 0, 0, 0), mask_byte
+    rr = (rim_rgb[0] * r_eff + fr * a_base * (1.0 - r_eff)) / out_a_norm
+    rg = (rim_rgb[1] * r_eff + fg * a_base * (1.0 - r_eff)) / out_a_norm
+    rb = (rim_rgb[2] * r_eff + fb * a_base * (1.0 - r_eff)) / out_a_norm
+    out_a = min(255, round(out_a_norm * f_cov * 255.0))
+    return (min(255, round(rr)), min(255, round(rg)), min(255, round(rb)), out_a), mask_byte
+
+
+_PILL_GLASS_STOPS = (
+    (0.0, (22, 34, 58, 192)),
+    (0.55, (16, 26, 46, 190)),
+    (1.0, (12, 20, 38, 194)),
+)
+_PILL_RIM_RGB = (190, 218, 255)
 
 
 @lru_cache(maxsize=4)
-def _pill_clip_mask_1x(width: int):
-    """4x-supersampled interior alpha mask matching the solid 3D pill body."""
-    hi_w, hi_h = width * SCALE, HEIGHT * SCALE
-    mask = Image.new("L", (hi_w, hi_h), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        (5 * SCALE, (PILL_CY - 29) * SCALE, hi_w - 5 * SCALE, (PILL_CY + 29) * SCALE),
-        29 * SCALE,
-        fill=255,
+def _pill_sdf_slices(
+    height: int,
+    x_inset: float,
+    y0: float,
+    y1: float,
+    radius: float,
+    rim_w: float = 1.05,
+    sub: int = 8,
+):
+    """Cached exact 8x8 SDF left-cap and 1px center column for any full-height capsule bar."""
+    stops = _PILL_GLASS_STOPS
+    rim_rgb = _PILL_RIM_RGB
+    h_box = y1 - y0
+    cy = (y0 + y1) * 0.5
+    hy = h_box * 0.5
+    r = min(radius, hy)
+    cap_w = int(math.ceil(x_inset + r)) + 2
+    # Evaluate against a wide reference pill so left cap and middle column are exact for any width >= 2*cap_w
+    ref_cx = x_inset + r + 100.0
+    ix = 100.0
+    iy = hy - r
+
+    cap_rgba_buf = bytearray(cap_w * height * 4)
+    cap_mask_buf = bytearray(cap_w * height)
+    mid_rgba_buf = bytearray(height * 4)
+    mid_mask_buf = bytearray(height)
+
+    y_start = max(0, int(math.floor(y0 - 2)))
+    y_end = min(height, int(math.ceil(y1 + 2)))
+    mid_x = int(ref_cx)
+
+    for y in range(y_start, y_end):
+        row_px = y * cap_w
+        for x in range(cap_w):
+            c, m = _sdf_pill_pixel(
+                x, y, ref_cx, cy, ix, iy, r, y0, h_box,
+                stops, rim_rgb, 84.0, 40.0, 34.0, rim_w, sub,
+            )
+            off = (row_px + x) * 4
+            cap_rgba_buf[off:off + 4] = bytes(c)
+            cap_mask_buf[row_px + x] = m
+        cm, mm = _sdf_pill_pixel(
+            mid_x, y, ref_cx, cy, ix, iy, r, y0, h_box,
+            stops, rim_rgb, 84.0, 40.0, 34.0, rim_w, sub,
+        )
+        moff = y * 4
+        mid_rgba_buf[moff:moff + 4] = bytes(cm)
+        mid_mask_buf[y] = mm
+
+    cap_rgba = Image.frombytes("RGBA", (cap_w, height), bytes(cap_rgba_buf))
+    cap_mask = Image.frombytes("L", (cap_w, height), bytes(cap_mask_buf))
+    mid_rgba = Image.frombytes("RGBA", (1, height), bytes(mid_rgba_buf))
+    mid_mask = Image.frombytes("L", (1, height), bytes(mid_mask_buf))
+    return cap_w, cap_rgba, cap_mask, mid_rgba, mid_mask
+
+
+def _compose_sdf_pill(width: int):
+    """Build exact 1x SDF pill RGBA body and interior alpha mask for any width."""
+    x_inset = 6.0
+    y0, y1 = float(PILL_CY - 31), float(PILL_CY + 31)
+    cap_w, cap_rgba, cap_mask, mid_rgba, mid_mask = _pill_sdf_slices(
+        HEIGHT, x_inset, y0, y1, 31.0, 1.05, 8
     )
-    return mask.resize((width, HEIGHT), Image.Resampling.LANCZOS)
+    if width >= 2 * cap_w:
+        body = Image.new("RGBA", (width, HEIGHT), (0, 0, 0, 0))
+        mask = Image.new("L", (width, HEIGHT), 0)
+        mid_w = width - 2 * cap_w
+        body.paste(cap_rgba, (0, 0))
+        mask.paste(cap_mask, (0, 0))
+        if mid_w > 0:
+            body.paste(mid_rgba.resize((mid_w, HEIGHT), Image.Resampling.NEAREST), (cap_w, 0))
+            mask.paste(mid_mask.resize((mid_w, HEIGHT), Image.Resampling.NEAREST), (cap_w, 0))
+        body.paste(cap_rgba.transpose(Image.Transpose.FLIP_LEFT_RIGHT), (width - cap_w, 0))
+        mask.paste(cap_mask.transpose(Image.Transpose.FLIP_LEFT_RIGHT), (width - cap_w, 0))
+        return body, mask
+
+    # Narrow fallback (collapsed transitions < 2*cap_w)
+    stops = _PILL_GLASS_STOPS
+    x0 = min(x_inset, max(0.0, (width - 2.0) * 0.5))
+    x1 = width - x0
+    hx = max(1.0, (x1 - x0) * 0.5)
+    hy = (y1 - y0) * 0.5
+    r = min(31.0, hx, hy)
+    cx = width * 0.5
+    cy = (y0 + y1) * 0.5
+    ix = hx - r
+    iy = hy - r
+    rgba_buf = bytearray(width * HEIGHT * 4)
+    mask_buf = bytearray(width * HEIGHT)
+    for y in range(max(0, int(math.floor(y0 - 2))), min(HEIGHT, int(math.ceil(y1 + 2)))):
+        row_off = y * width
+        for x in range(width):
+            c, m = _sdf_pill_pixel(
+                x, y, cx, cy, ix, iy, r, y0, y1 - y0,
+                stops, _PILL_RIM_RGB, 84.0, 40.0, 34.0, 1.05, 8,
+            )
+            off = (row_off + x) * 4
+            rgba_buf[off:off + 4] = bytes(c)
+            mask_buf[row_off + x] = m
+    return Image.frombytes("RGBA", (width, HEIGHT), bytes(rgba_buf)), Image.frombytes("L", (width, HEIGHT), bytes(mask_buf))
+
+
+@lru_cache(maxsize=128)
+def _pill_backdrop_1x(width: int, alpha_scale: float = 1.0):
+    """Frosted dark-slate glass bar with 8x8 analytical SDF border/rim and soft drop shadow."""
+    body, mask = _compose_sdf_pill(width)
+
+    # Soft blurred drop shadow derived from the exact SDF mask, safely inside left/right bounds
+    shadow_a = Image.new("L", (width, HEIGHT), 0)
+    sa_scaled = mask.point(lambda p: round(p * (128.0 / 255.0) * alpha_scale))
+    shadow_a.paste(sa_scaled.crop((0, 0, width, HEIGHT - 2)), (0, 2))
+    shadow_a = shadow_a.filter(ImageFilter.GaussianBlur(radius=2.0))
+    layer = Image.new("RGBA", (width, HEIGHT), (0, 0, 0, 0))
+    layer.putalpha(shadow_a)
+
+    if alpha_scale < 0.99:
+        body = body.copy()
+        body.putalpha(body.getchannel("A").point(lambda p: round(p * alpha_scale)))
+    layer.alpha_composite(body)
+    return layer
+
+
+@lru_cache(maxsize=128)
+def _pill_clip_mask_1x(width: int):
+    """Exact 8x8 analytical SDF interior alpha mask matching the frosted glass pill body."""
+    _, mask = _compose_sdf_pill(width)
+    return mask
+
+
+@lru_cache(maxsize=64)
+def _glass_circle_tile(
+    rr: int,
+    fill_rgba: tuple[int, int, int, int],
+    rim_col: tuple[int, int, int, int],
+    rim_w: float,
+) -> Image.Image:
+    """Cached 4x-supersampled circle tile using exact radial SDF for uniform 360-degree rim smoothness."""
+    bw = rr * 2 + 1
+    buf = bytearray(bw * bw * 4)
+    r_in = rr - rim_w
+    fr, fg, fb, fa = fill_rgba
+    cr, cg, cb, ca = rim_col
+    fa_n = fa / 255.0
+    ca_n = ca / 255.0
+
+    for y in range(bw):
+        dy = y - rr
+        row_off = y * bw * 4
+        for x in range(bw):
+            dx = x - rr
+            d = math.hypot(dx, dy)
+            if d >= rr + 0.75:
+                continue
+            outer_cov = min(1.0, max(0.0, (rr + 0.75 - d) / 1.5))
+            rim_cov = min(1.0, max(0.0, (d - (r_in - 0.75)) / 1.5))
+            r_eff = ca_n * rim_cov
+            out_a_norm = r_eff + fa_n * (1.0 - r_eff)
+            if out_a_norm <= 1e-6:
+                continue
+            or_ = (cr * r_eff + fr * fa_n * (1.0 - r_eff)) / out_a_norm
+            og_ = (cg * r_eff + fg * fa_n * (1.0 - r_eff)) / out_a_norm
+            ob_ = (cb * r_eff + fb * fa_n * (1.0 - r_eff)) / out_a_norm
+            oa_ = min(255, round(out_a_norm * outer_cov * 255.0))
+            off = row_off + x * 4
+            buf[off:off + 4] = bytes((min(255, round(or_)), min(255, round(og_)), min(255, round(ob_)), oa_))
+    return Image.frombytes("RGBA", (bw, bw), bytes(buf))
+
+
+def _draw_glass_circle_btn(
+    canvas,
+    cx: float,
+    cy: float,
+    radius: float,
+    *,
+    fill_rgba: tuple[int, int, int, int],
+    rim_rgba: tuple[int, int, int, int],
+    active_ring: tuple[int, int, int, int] | None = None,
+) -> None:
+    """Draw a 4x-supersampled translucent circular button with exact radial SDF rim."""
+    s = SCALE
+    rr = round(radius * s)
+    bx, by = round(cx * s) - rr, round(cy * s) - rr
+    rim_col = active_ring if active_ring is not None else rim_rgba
+    rim_w = (1.45 if active_ring is not None else 1.1) * s
+    tile = _glass_circle_tile(rr, tuple(fill_rgba), tuple(rim_col), rim_w)
+    canvas.alpha_composite(tile, (bx, by))
+
+
+def _glass_btn_palette(hovered: bool, *, muted: bool = False, accent_open: bool = False, accent: str = "ultramarine", live_active: bool = False):
+    """Resolve uniform Sample-1 subtle blue frosted circle fill, rim, ring, and outline stroke."""
+    if accent_open:
+        ap = _get_accent_preset(accent)
+        rgb = ap["wing_top"] if hovered else ap["wing_top_idle"]
+        return (rgb[0], rgb[1], rgb[2], 228), (*ap["wing_rim"], 195 if hovered else 150), None, (255, 255, 255, 255)
+    if muted:
+        return (
+            (34, 48, 76, 138) if hovered else (24, 36, 60, 118),
+            (196, 222, 255, 86 if hovered else 42),
+            None,
+            (176, 192, 220, 255) if hovered else (150, 168, 198, 255),
+        )
+    if hovered:
+        return (56, 82, 128, 178), (205, 228, 255, 118), ((120, 175, 255, 175) if live_active else None), (255, 255, 255, 255)
+    if live_active:
+        return (42, 62, 102, 156), (132, 184, 255, 128), None, (242, 247, 255, 255)
+    return (38, 56, 92, 142), (196, 222, 255, 58), None, (236, 243, 255, 255)
 
 
 def _draw_mic_vector(canvas, draw, x, y, muted, hovered):
     s = SCALE
+    fill_c, rim_c, ring_c, fg = _glass_btn_palette(hovered, muted=muted)
+    _draw_glass_circle_btn(canvas, x, y, 21.0, fill_rgba=fill_c, rim_rgba=rim_c, active_ring=ring_c)
+    w = round(1.8 * s)
+    draw.rounded_rectangle(((x - 3.6) * s, (y - 10.0) * s, (x + 3.6) * s, (y + 1.5) * s), round(3.6 * s), outline=fg, width=w)
+    draw.arc(((x - 7.0) * s, (y - 4.0) * s, (x + 7.0) * s, (y + 5.8) * s), 0, 180, fill=fg, width=w)
+    draw.line((x * s, (y + 5.8) * s, x * s, (y + 10.0) * s), fill=fg, width=w)
+    draw.line(((x - 4.0) * s, (y + 10.0) * s, (x + 4.0) * s, (y + 10.0) * s), fill=fg, width=w)
     if muted:
-        stops = [(0.0, (32, 32, 34, 255)), (1.0, (20, 20, 22, 255))]
-        rim_rgb, rim_a = (210, 210, 216), 115 if hovered else 75
-        fg = (148, 148, 154, 255)
-    elif hovered:
-        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
-        rim_rgb, rim_a = (240, 240, 245), 135
-        fg = (255, 255, 255, 255)
-    else:
-        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
-        rim_rgb, rim_a = (128, 128, 134), 72
-        fg = (255, 255, 255, 255)
-    _draw_bevel_disk(canvas, x, y, 20.5, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
-
-    for dy, col in ((1.2, (14, 14, 16, 220)), (0.0, fg)):
-        yy = y + dy
-        draw.rounded_rectangle(((x - 4.3)*s, (yy - 12.2)*s, (x + 4.3)*s, (yy + 1.8)*s), round(4.3*s), fill=col)
-        draw.arc(((x - 8.6)*s, (yy - 5.2)*s, (x + 8.6)*s, (yy + 6.8)*s), 0, 180, fill=col, width=round(2.5*s))
-        draw.line((x*s, (yy + 6.8)*s, x*s, (yy + 11.4)*s), fill=col, width=round(2.5*s))
-        draw.line(((x - 5.0)*s, (yy + 11.4)*s, (x + 5.0)*s, (yy + 11.4)*s), fill=col, width=round(2.5*s))
-    if muted:
-        draw.line(((x - 10.2)*s, (y + 11.2)*s, (x + 10.2)*s, (y - 9.0)*s), fill=(14, 14, 16, 220), width=round(2.8*s))
-        draw.line(((x - 10.2)*s, (y + 10.0)*s, (x + 10.2)*s, (y - 10.2)*s), fill=(255, 255, 255, 255), width=round(2.8*s))
+        draw.line(((x - 8.8) * s, (y + 8.8) * s, (x + 8.8) * s, (y - 8.8) * s), fill=(255, 255, 255, 240), width=round(2.1 * s))
 
 
 def _draw_speaker_vector(canvas, draw, x, y, muted, hovered):
     s = SCALE
-    if muted:
-        stops = [(0.0, (32, 32, 34, 255)), (1.0, (20, 20, 22, 255))]
-        rim_rgb, rim_a = (190, 190, 196), 95 if hovered else 65
-        fg = (152, 152, 158, 255)
-    elif hovered:
-        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
-        rim_rgb, rim_a = (240, 240, 245), 135
-        fg = (255, 255, 255, 255)
+    fill_c, rim_c, ring_c, fg = _glass_btn_palette(hovered, muted=muted)
+    _draw_glass_circle_btn(canvas, x, y, 21.0, fill_rgba=fill_c, rim_rgba=rim_c, active_ring=ring_c)
+    w = round(1.8 * s)
+    pts = [
+        (x - 8.5, y - 3.5), (x - 4.8, y - 3.5), (x - 0.5, y - 7.5),
+        (x - 0.5, y + 7.5), (x - 4.8, y + 3.5), (x - 8.5, y + 3.5),
+    ]
+    draw.polygon([(px * s, py * s) for px, py in pts], outline=fg, width=w)
+    if not muted:
+        draw.arc(((x - 3.5) * s, (y - 5.2) * s, (x + 5.2) * s, (y + 5.2) * s), -48, 48, fill=fg, width=w)
+        draw.arc(((x - 6.0) * s, (y - 8.8) * s, (x + 8.8) * s, (y + 8.8) * s), -48, 48, fill=fg, width=w)
     else:
-        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
-        rim_rgb, rim_a = (128, 128, 134), 72
-        fg = (255, 255, 255, 255)
-    _draw_bevel_disk(canvas, x, y, 20.5, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
+        draw.line(((x + 3.0) * s, (y - 3.4) * s, (x + 9.4) * s, (y + 3.4) * s), fill=(245, 248, 255, 255), width=w)
+        draw.line(((x + 3.0) * s, (y + 3.4) * s, (x + 9.4) * s, (y - 3.4) * s), fill=(245, 248, 255, 255), width=w)
 
-    for dy, col in ((1.2, (14, 14, 16, 220)), (0.0, fg)):
-        yy = y + dy
-        cone = [(x - 10.8, yy - 4.2), (x - 6.0, yy - 4.2), (x - 0.8, yy - 9.2), (x - 0.8, yy + 9.2), (x - 6.0, yy + 4.2), (x - 10.8, yy + 4.2)]
-        draw.polygon([(px*s, py*s) for px, py in cone], fill=col)
-        if not muted:
-            draw.arc(((x - 4.8)*s, (yy - 6.6)*s, (x + 6.6)*s, (yy + 6.6)*s), -45, 45, fill=col, width=round(2.4*s))
-            draw.arc(((x - 8.0)*s, (yy - 11.2)*s, (x + 11.4)*s, (yy + 11.2)*s), -45, 45, fill=col, width=round(2.4*s))
-    if muted:
-        for dy, col in ((1.2, (14, 14, 16, 220)), (0.0, (255, 255, 255, 255))):
-            yy = y + dy
-            draw.line(((x + 3.2)*s, (yy - 4.0)*s, (x + 10.4)*s, (yy + 4.0)*s), fill=col, width=round(2.6*s))
-            draw.line(((x + 3.2)*s, (yy + 4.0)*s, (x + 10.4)*s, (yy - 4.0)*s), fill=col, width=round(2.6*s))
+
+def _draw_live_vector(canvas, draw, x, y, live, hovered):
+    s = SCALE
+    fill_c, rim_c, ring_c, fg = _glass_btn_palette(hovered, muted=not live, live_active=live)
+    _draw_glass_circle_btn(canvas, x, y, 21.0, fill_rgba=fill_c, rim_rgba=rim_c, active_ring=ring_c)
+    w = round(1.8 * s)
+    draw.rounded_rectangle(((x - 9.0) * s, (y - 7.0) * s, (x + 9.0) * s, (y + 4.5) * s), round(2.2 * s), outline=fg, width=w)
+    draw.line(((x - 4.5) * s, (y + 8.5) * s, (x + 4.5) * s, (y + 8.5) * s), fill=fg, width=w)
+    draw.line((x * s, (y + 4.5) * s, x * s, (y + 8.5) * s), fill=fg, width=w)
 
 
 def _get_accent_preset(accent: str | None = None) -> dict:
@@ -581,46 +825,14 @@ def _get_accent_preset(accent: str | None = None) -> dict:
 
 def _draw_chat_vector(canvas, draw, x, y, chat_open, hovered, accent: str = "ultramarine"):
     s = SCALE
-    if chat_open:
-        ap = _get_accent_preset(accent)
-        stops = [
-            (0.0, ap["wing_top"] if hovered else ap["wing_top_idle"]),
-            (1.0, ap["wing_bot"] if hovered else ap["wing_bot_idle"]),
-        ]
-        rim_rgb, rim_a = ap["wing_rim"], 185 if hovered else 145
-        fg = (255, 255, 255, 255)
-        dot_col = (*ap["wing_bot"][:3], 255)
-    elif hovered:
-        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
-        rim_rgb, rim_a = (240, 240, 245), 135
-        fg = (255, 255, 255, 255)
-        dot_col = (34, 34, 38, 255)
-    else:
-        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
-        rim_rgb, rim_a = (128, 128, 134), 72
-        fg = (245, 247, 252, 255)
-        dot_col = (28, 28, 32, 255)
-    _draw_bevel_disk(canvas, x, y, 19.0, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
-
-    for dy_sh, col in ((1.1, (14, 14, 16, 220)), (0.0, fg)):
-        cy_b = y + dy_sh
-        draw.rounded_rectangle(
-            ((x - 8.4) * s, (cy_b - 6.8) * s, (x + 8.4) * s, (cy_b + 4.4) * s),
-            round(4.2 * s),
-            fill=col,
-        )
-        tail = [
-            (x - 5.2, cy_b + 3.8),
-            (x - 8.0, cy_b + 8.0),
-            (x - 1.2, cy_b + 3.8),
-        ]
-        draw.polygon([(px * s, py * s) for px, py in tail], fill=col)
-
-    for dx_dot in (-4.1, 0.0, 4.1):
-        draw.ellipse(
-            ((x + dx_dot - 1.15) * s, (y - 2.35) * s, (x + dx_dot + 1.15) * s, (y - 0.05) * s),
-            fill=dot_col,
-        )
+    fill_c, rim_c, ring_c, fg = _glass_btn_palette(hovered, accent_open=chat_open, accent=accent)
+    _draw_glass_circle_btn(canvas, x, y, 21.0, fill_rgba=fill_c, rim_rgba=rim_c, active_ring=ring_c)
+    w = round(1.8 * s)
+    draw.rounded_rectangle(((x - 8.5) * s, (y - 6.8) * s, (x + 8.5) * s, (y + 4.6) * s), round(4.0 * s), outline=fg, width=w)
+    draw.line(((x - 4.2) * s, (y - 2.2) * s, (x + 4.2) * s, (y - 2.2) * s), fill=fg, width=w)
+    draw.line(((x - 4.2) * s, (y + 1.0) * s, (x + 1.6) * s, (y + 1.0) * s), fill=fg, width=w)
+    draw.line(((x - 4.8) * s, (y + 4.6) * s, (x - 7.0) * s, (y + 8.4) * s), fill=fg, width=w)
+    draw.line(((x - 7.0) * s, (y + 8.4) * s, (x - 1.2) * s, (y + 4.6) * s), fill=fg, width=w)
 
 
 def _get_desktop_jarvis():
@@ -677,46 +889,24 @@ def _gestures_active() -> bool:
 
 def _draw_menu_vector(canvas, draw, x, y, menu_open, hovered, accent: str = "ultramarine", monitor_count: int = 0):
     s = SCALE
-    if menu_open:
-        ap = _get_accent_preset(accent)
-        stops = [
-            (0.0, ap["wing_top"] if hovered else ap["wing_top_idle"]),
-            (1.0, ap["wing_bot"] if hovered else ap["wing_bot_idle"]),
-        ]
-        rim_rgb, rim_a = ap["wing_rim"], 185 if hovered else 145
-        fg = (255, 255, 255, 255)
-    elif hovered:
-        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
-        rim_rgb, rim_a = (240, 240, 245), 135
-        fg = (255, 255, 255, 255)
-    else:
-        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
-        rim_rgb, rim_a = (128, 128, 134), 72
-        fg = (245, 247, 252, 255)
-    _draw_bevel_disk(canvas, x, y, 19.0, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
+    fill_c, rim_c, ring_c, fg = _glass_btn_palette(hovered, accent_open=menu_open, accent=accent)
+    _draw_glass_circle_btn(canvas, x, y, 21.0, fill_rgba=fill_c, rim_rgba=rim_c, active_ring=ring_c)
 
-    half_w = 7.6
-    half_h = 1.25
-    rad = round(1.25 * s)
-    for dy_sh, col in ((1.1, (14, 14, 16, 220)), (0.0, fg)):
-        for bar_y in (-5.0, 0.0, 5.0):
-            cy_b = y + bar_y + dy_sh
-            draw.rounded_rectangle(
-                ((x - half_w) * s, (cy_b - half_h) * s, (x + half_w) * s, (cy_b + half_h) * s),
-                rad,
-                fill=col,
-            )
+    # Crisp 3-line menu icon
+    w = round(1.9 * s)
+    for bar_y in (-4.8, 0.0, 4.8):
+        draw.line(((x - 7.0) * s, (y + bar_y) * s, (x + 7.0) * s, (y + bar_y) * s), fill=fg, width=w)
 
     mon_cap = min(10, max(0, int(monitor_count or 0)))
     if mon_cap > 0:
         badge_stops = [(0.0, (52, 211, 153, 255)), (1.0, (5, 150, 105, 255))]
-        by_b = y - 13.0
+        by_b = y - 13.5
         if mon_cap <= 9:
             _draw_bevel_disk(
-                canvas, x + 12.2, by_b, 6.6, badge_stops, top_rim_alpha=180, rim_rgb=(209, 250, 229)
+                canvas, x + 13.0, by_b, 6.6, badge_stops, top_rim_alpha=180, rim_rgb=(209, 250, 229)
             )
         else:
-            bx_b = x + 11.2
+            bx_b = x + 12.0
             bh_w, bh_h = 8.8, 6.5
             draw.rounded_rectangle(
                 ((bx_b - bh_w - 1.5) * s, (by_b - bh_h - 1.5) * s, (bx_b + bh_w + 1.5) * s, (by_b + bh_h + 2.2) * s),
@@ -736,21 +926,12 @@ def _draw_menu_vector(canvas, draw, x, y, menu_open, hovered, accent: str = "ult
 
 def _draw_close_vector(canvas, draw, x, y, hovered):
     s = SCALE
-    if hovered:
-        stops = [(0.0, (47, 47, 50, 255)), (1.0, (30, 30, 32, 255))]
-        rim_rgb, rim_a = (240, 240, 245), 135
-        fg = (255, 255, 255, 255)
-    else:
-        stops = [(0.0, (38, 38, 40, 255)), (1.0, (24, 24, 26, 255))]
-        rim_rgb, rim_a = (128, 128, 134), 72
-        fg = (248, 248, 252, 255)
-    _draw_bevel_disk(canvas, x, y, 19.0, stops, top_rim_alpha=rim_a, rim_rgb=rim_rgb)
-
-    r = 7.8
-    for dy, col in ((1.2, (14, 14, 16, 220)), (0.0, fg)):
-        yy = y + dy
-        draw.line(((x - r)*s, (yy - r)*s, (x + r)*s, (yy + r)*s), fill=col, width=round(2.6*s))
-        draw.line(((x - r)*s, (yy + r)*s, (x + r)*s, (yy - r)*s), fill=col, width=round(2.6*s))
+    fill_c, rim_c, ring_c, fg = _glass_btn_palette(hovered)
+    _draw_glass_circle_btn(canvas, x, y, 21.0, fill_rgba=fill_c, rim_rgba=rim_c, active_ring=ring_c)
+    r = 6.5
+    w = round(1.9 * s)
+    draw.line(((x - r) * s, (y - r) * s, (x + r) * s, (y + r) * s), fill=fg, width=w)
+    draw.line(((x - r) * s, (y + r) * s, (x + r) * s, (y - r) * s), fill=fg, width=w)
 
 
 def _layout_coords(layout: str = "center") -> dict:
@@ -769,7 +950,8 @@ def _layout_coords(layout: str = "center") -> dict:
         "icon_cx": icon_x + WIDTH // 2,
         "mic_x": MIC_X + lw_shift,
         "speaker_x": SPEAKER_X + lw_shift,
-        "live_rect": (LIVE_RECT[0] + rw_shift, LIVE_RECT[1], LIVE_RECT[2] + rw_shift, LIVE_RECT[3]),
+        "live_x": LIVE_X + lw_shift,
+        "live_rect": (LIVE_RECT[0] + lw_shift, LIVE_RECT[1], LIVE_RECT[2] + lw_shift, LIVE_RECT[3]),
         "chat_x": CHAT_X + rw_shift,
         "menu_x": MENU_X + rw_shift,
         "close_x": CLOSE_X + rw_shift,
@@ -789,77 +971,25 @@ def _wings_1x(
     chat_open: bool = False,
     monitor_count: int = 0,
 ):
-    """Render monochrome pure-black 3D wing controls + larger high-definition 1x typography for the given layout."""
+    """Render sleek frosted-slate circular outline controls symmetrically on both mascot wings."""
     mon_cap = min(10, max(0, int(monitor_count or 0)))
     cfg = _layout_coords(layout)
-    lw_s, rw_s = cfg["lw_shift"], cfg["rw_shift"]
     hi = (PILL_WIDTH * SCALE, HEIGHT * SCALE)
     canvas = Image.new("RGBA", hi)
     draw = ImageDraw.Draw(canvas)
-    active = bool(state)
 
     _draw_mic_vector(canvas, draw, cfg["mic_x"], MIC_Y, mic_muted, hover_btn == "mic")
     _draw_speaker_vector(canvas, draw, cfg["speaker_x"], SPEAKER_Y, muted, hover_btn == "speaker")
-
-    if mic_muted and (not active or state == "Listening"):
-        st_text = "Mic muted"
-        dot_rgb = (180, 180, 186)
-        st_rgb = (232, 232, 236)
-    else:
-        st_text = state or "Standby"
-        dot_rgb = (255, 255, 255) if active else (130, 130, 136)
-        st_rgb = (255, 255, 255) if active else (215, 215, 220)
-
-    # Monochrome 3D LED indicator dot
-    draw.ellipse(((119 + lw_s) * SCALE, (PILL_CY + 6.5) * SCALE, (128 + lw_s) * SCALE, (PILL_CY + 15.5) * SCALE), fill=(14, 14, 16, 225))
-    draw.ellipse(((119.5 + lw_s) * SCALE, (PILL_CY + 6) * SCALE, (127.5 + lw_s) * SCALE, (PILL_CY + 14) * SCALE), fill=(*dot_rgb, 255))
-    draw.ellipse(((121.3 + lw_s) * SCALE, (PILL_CY + 7.4) * SCALE, (123.7 + lw_s) * SCALE, (PILL_CY + 9.8) * SCALE), fill=(255, 255, 255, 215))
-
-    # Right wing: matte charcoal toggled Live chip + Menu + Close 3D caps
-    lx1, ly1, lx2, ly2 = cfg["live_rect"]
-    if live:
-        chip_stops = [
-            (0.0, (47, 47, 50, 255) if hover_btn == "live" else (38, 38, 40, 255)),
-            (1.0, (30, 30, 32, 255) if hover_btn == "live" else (24, 24, 26, 255)),
-        ]
-        chip_rim, chip_rim_a = (242, 242, 248), 165 if hover_btn == "live" else 130
-        chip_bot_a = 55
-        chip_dot = (255, 255, 255)
-        txt_rgb = (255, 255, 255)
-        txt = "Live screen"
-    else:
-        chip_stops = [
-            (0.0, (34, 34, 36, 255) if hover_btn == "live" else (28, 28, 30, 255)),
-            (1.0, (22, 22, 24, 255) if hover_btn == "live" else (19, 19, 21, 255)),
-        ]
-        chip_rim, chip_rim_a = (135, 135, 142), 95 if hover_btn == "live" else 60
-        chip_bot_a = 16
-        chip_dot = (142, 142, 148)
-        txt_rgb = (212, 212, 218)
-        txt = "On demand"
-
-    draw.rounded_rectangle(((lx1 - 1)*SCALE, (ly1 - 1)*SCALE, (lx2 + 1)*SCALE, (ly2 + 1)*SCALE), 21*SCALE, fill=(16, 16, 18, 225))
-    _draw_bevel_pill(canvas, (lx1*SCALE, ly1*SCALE, lx2*SCALE, ly2*SCALE), 20*SCALE, chip_stops, top_rim_alpha=chip_rim_a, bot_rim_alpha=chip_bot_a, rim_rgb=chip_rim)
-    draw.ellipse(((lx1 + 15) * SCALE, (PILL_CY - 4.8) * SCALE, (lx1 + 24.6) * SCALE, (PILL_CY + 4.8) * SCALE), fill=(*chip_dot, 255))
-    draw.ellipse(((lx1 + 17) * SCALE, (PILL_CY - 3.2) * SCALE, (lx1 + 19.8) * SCALE, (PILL_CY - 0.4) * SCALE), fill=(255, 255, 255, 215))
-
-    # Engraved vertical divider
-    div_x = lx2 + 11.0
-    draw.line((div_x * SCALE, (PILL_CY - 16) * SCALE, div_x * SCALE, (PILL_CY + 16) * SCALE), fill=(18, 18, 20, 235), width=round(1.2*SCALE))
-    draw.line(((div_x + 1.5) * SCALE, (PILL_CY - 16) * SCALE, (div_x + 1.5) * SCALE, (PILL_CY + 16) * SCALE), fill=(72, 72, 78, 125), width=SCALE)
+    _draw_live_vector(canvas, draw, cfg["live_x"], LIVE_Y, live, hover_btn == "live")
     _draw_chat_vector(canvas, draw, cfg["chat_x"], CHAT_Y, chat_open, hover_btn == "chat", accent=accent)
     _draw_menu_vector(canvas, draw, cfg["menu_x"], MENU_Y, menu_open, hover_btn == "menu", accent=accent, monitor_count=mon_cap)
     _draw_close_vector(canvas, draw, cfg["close_x"], CLOSE_Y, hover_btn == "close")
 
-    # Downsample vectors cleanly with premultiplied RGBa, THEN draw crisp 1x HD typography
     full = canvas.convert("RGBa").resize((PILL_WIDTH, HEIGHT), Image.Resampling.LANCZOS).convert("RGBA")
-    _draw_hd_text(full, (119 + lw_s, PILL_CY - 13), "JARVIS", (13.5, True), (205, 205, 212), anchor="lm")
-    _draw_hd_text(full, (134 + lw_s, PILL_CY + 10), st_text, (18.0, False), st_rgb, anchor="lm")
-    _draw_hd_text(full, (lx1 + 32, PILL_CY), txt, (17.5, False), txt_rgb, anchor="lm")
     if mon_cap > 0:
         b_lbl = "9+" if mon_cap > 9 else str(mon_cap)
-        b_cx = cfg["menu_x"] + (11.2 if mon_cap > 9 else 12.2)
-        b_cy = MENU_Y - 13.0
+        b_cx = cfg["menu_x"] + (12.0 if mon_cap > 9 else 13.0)
+        b_cy = MENU_Y - 13.5
         _draw_hd_text(full, (b_cx, b_cy - 0.5), b_lbl, (9.0 if mon_cap > 9 else 10.0, True), (255, 255, 255), anchor="mm")
 
     if layout == "right":
@@ -1467,6 +1597,13 @@ _FEATURES_CATALOG = [
             "Saves timed tasks in reminders.json (survives restarts) and alerts with a soft 2-note chime & HUD caption.",
         ],
     ),
+    (
+        "HOLOGRAM VIEW",
+        "Opt-In 3D Hologram File View",
+        [
+            "Orbits recent or matching files in frosted glass cards with wheel/drag/arrow navigation and Open/Read/Send.",
+        ],
+    ),
 ]
 
 _VOICE_EXAMPLES = [
@@ -1480,6 +1617,7 @@ _VOICE_EXAMPLES = [
     ("Doc Maker", '"Make an 8-slide PPT on RAG"  •  "Make slides from Stockify PDF"  •  "Create Excel budget tracker"'),
     ("Memory Vault", '"Remember Rohit owes me 500"  •  "Who owes me money?"  •  "Forget dinner money"'),
     ("Reminders", '"Remind me in 10 min to push code"  •  "Remind me at 5:30 PM to join call"  •  "What reminders do I have?"'),
+    ("Hologram View", '"Show hologram view"  •  "Show recent PDFs in hologram"  •  "Next card"  •  "Close hologram"'),
     ("Offline (Dev)", 'Chat: "Open PowerPoint"  •  "Open Verisk PDF"  •  "Battery"  •  Voice (Dev): "Open Notepad"'),
     ("Gestures (Dev)", '"Turn on hand gestures"  •  "Set gesture mute to mic"  •  "Turn off hand gestures"'),
     ("Time-Machine", '"What error did I see 15 min ago?"  •  "Pull back up that GitHub repo"'),
@@ -2183,6 +2321,11 @@ def _cg_emblem_icon(kind: str, box_px: int, tint_rgb: tuple[int, int, int]) -> I
         d.line((S * 0.60, S * 0.26, S * 0.74, S * 0.40), fill=col, width=w)
         d.line((S * 0.50, S * 0.25, S * 0.50, S * 0.37), fill=col, width=max(2, w - 1))
         d.line((S * 0.44, S * 0.31, S * 0.56, S * 0.31), fill=col, width=max(2, w - 1))
+    elif kind == "hologram":
+        d.arc((S * 0.16, S * 0.38, S * 0.84, S * 0.72), start=355, end=185, fill=(*tint_rgb, 210), width=max(2, w - 1))
+        d.rounded_rectangle((S * 0.32, S * 0.24, S * 0.68, S * 0.68), radius=S * 0.08, fill=(*tint_rgb, 95), outline=col, width=w)
+        d.line((S * 0.41, S * 0.39, S * 0.59, S * 0.39), fill=col, width=max(2, w - 1))
+        d.line((S * 0.41, S * 0.50, S * 0.55, S * 0.50), fill=col, width=max(2, w - 1))
 
     out = im.resize((box_px, box_px), Image.Resampling.LANCZOS)
     _CG_ICON_CACHE[key] = out
@@ -2338,6 +2481,11 @@ _FEATURES_BENTO: tuple[tuple[str, tuple[int, int, int], str, str, str, tuple[str
         "Persists reminders in reminders.json with optional page context, chimes softly & works across restarts.",
         ("reminders.json", "2-Note Chime", "Snooze / Cancel"),
     ),
+    (
+        "hologram", _CG_RGB["blue"], "HOLOGRAM VIEW", "3D Hologram File View",
+        "Orbits recent or searched files on tilted glass cards with PDF/image previews & Open/Read/Send.",
+        ("3D Orbit Cards", "Wheel / Arrows", "Open·Read·Send"),
+    ),
 )
 
 _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...] = (
@@ -2351,6 +2499,7 @@ _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...]
     ("docs_qa", _CG_RGB["violet"], "Auto Slide & Document Maker", ('"Make an 8-slide PPT on RAG"', '"Make slides from Stockify PDF"', '"Build Excel budget tracker"')),
     ("router", _CG_RGB["emerald"], "Personal Memory Vault", ('"Remember Rohit owes me 500"', '"Who owes me money?"', '"Rohit paid back"', '"Forget dinner money"')),
     ("monitors", _CG_RGB["emerald"], "Timers & Work Reminders", ('"Remind me in 10 minutes to push code"', '"Remind me about this at 5:30 PM"', '"What reminders do I have?"')),
+    ("hologram", _CG_RGB["blue"], "3D Hologram File View", ('"Show my recent files in hologram view"', '"Show recent PDFs in hologram"', '"Spin hologram next"', '"Close hologram"')),
     ("system", _CG_RGB["amber"], "Offline Fallback (Under Dev)", ('Chat: "Open PowerPoint"', 'Chat: "Open Verisk PDF"', 'Chat: "Battery"', 'Voice (Dev): "Open Notepad"')),
     ("system", _CG_RGB["amber"], "Hand Gestures (Under Dev)", ('"Turn on hand gestures"', '"Set gesture mute to mic"', '"Turn off hand gestures"')),
     ("recall", _CG_RGB["blue"], "Visual Time-Machine", ('"What error did I see 15 min ago?"', '"What was that Amazon price?"', '"Pull back up that GitHub repo"')),
@@ -2385,6 +2534,15 @@ _KEYCAP_SHORTCUTS: tuple[tuple[str, tuple[tuple[tuple[str, ...], str], ...]], ..
             (("M",), "Mute / Unmute"),
             (("Win", "D"), "Show desktop"),
             (("Win", "E"), "Open Explorer"),
+        ),
+    ),
+    (
+        "Hologram File View",
+        (
+            (("Left / Right",), "Spin cards"),
+            (("1 - 8",), "Focus card"),
+            (("Enter",), "Open front card"),
+            (("Esc",), "Close view"),
         ),
     ),
 )
@@ -2567,7 +2725,7 @@ class _DesktopWorkspacePanel:
             + mon_h
             + self._px(10)
             + self._px(14)
-            + 4 * self._px(32)
+            + 5 * self._px(32)
             + self._px(10)
             + self._px(65)
             + self._px(8)
@@ -3203,9 +3361,10 @@ class _DesktopWorkspacePanel:
         raw_state = ("Stopping" if sess.stop.is_set() else (sess.state or "Standby")) if sess else "Standby"
         gest_on = _gestures_active()
         gest_busy = bool(getattr(self.overlay, "_gestures_busy", False))
+        holo_on = self.overlay.is_hologram_visible()
         key = (
             self._view_mode, self.active_tab, self.overlay.live, self.overlay.mic_muted,
-            self.overlay.muted, gest_on, gest_busy, self.overlay.fps, self.overlay.voice, raw_state,
+            self.overlay.muted, gest_on, gest_busy, holo_on, self.overlay.fps, self.overlay.voice, raw_state,
             keys_cnt, self._hover_side, mon_sig, w, h,
         )
         if not force and key == self._last_side_key:
@@ -3287,7 +3446,7 @@ class _DesktopWorkspacePanel:
         # --- Active Monitors & Quick Stop Strip (strictly pinned above Controls & Footer) ---
         foot_h = self._px(65)
         fy = h - foot_h - self._px(5)
-        ctrl_reserve = self._px(14) + 4 * self._px(30) + 3 * self._px(2) + self._px(18)
+        ctrl_reserve = self._px(14) + 5 * self._px(30) + 4 * self._px(2) + self._px(18)
 
         mon_hdr_y = y
         mon_lbl = f"MONITORS ({len(mons)})" if mons else "MONITORS"
@@ -3376,6 +3535,7 @@ class _DesktopWorkspacePanel:
             ("sw_mic", "Microphone", "Muted" if self.overlay.mic_muted else "Listening", not self.overlay.mic_muted, self.overlay.toggle_mic),
             ("sw_spk", "Speaker Voice", "Muted" if self.overlay.muted else "Active", not self.overlay.muted, self.overlay.toggle_speaker),
             ("sw_gest", "Hand Gestures (Dev)", "Working..." if gest_busy else ("Webcam active (Dev)" if gest_on else "Under dev • Off"), gest_on, self.overlay.toggle_gestures),
+            ("sw_holo", "Hologram View", "Orbit open" if holo_on else "Recent files orbit", holo_on, self.overlay.toggle_hologram),
         ]
         row_h = self._px(30)
         row_gap = self._px(2)
@@ -5925,6 +6085,8 @@ class Overlay:
         self._chat_panel = None
         self._file_chooser = None
         self._chooser_seq = 0
+        self._hologram_view = None
+        self._hologram_seq = 0
         self._chat_hwnd = None
         self._chat_hwnds = ()
         self._pre_chat_hwnd = 0
@@ -5989,6 +6151,23 @@ class Overlay:
         self.caption_hwnd = layered_window.enable(self.caption_win, click_through=True)
         self._chat_panel = _QuickPromptPill(self)
         self._file_chooser = _FileChooserPopup(self)
+        self._hologram_view = HologramFileView(
+            self,
+            ui_helpers={
+                "draw_rounded_card": _draw_rounded_card,
+                "draw_ui_text": _draw_ui_text,
+                "truncate_ui_text": _truncate_ui_text,
+                "measure_ui_text_w": _measure_ui_text_w,
+                "ext_pill_style": _ext_pill_style,
+                "format_folder_short": _format_folder_short,
+                "format_file_size_short": _format_file_size_short,
+                "get_work_area": _get_work_area,
+                "win32_set_pos": (lambda *a: _win32_window_anim_apis()[0](*a) if _win32_window_anim_apis()[0] else None),
+                "mascot_w": WIDTH,
+                "mascot_h": HEIGHT,
+                "quick_h": QUICK_WIN_H,
+            },
+        )
         self._chat_hwnd = self._chat_panel.bg_hwnd
         self._chat_hwnds = self._chat_panel.hwnds
         if self.chat_open:
@@ -6213,6 +6392,7 @@ class Overlay:
                 int(getattr(self, "caption_hwnd", 0) or 0),
                 int(getattr(panel, "hwnd", 0) or 0),
                 int(getattr(getattr(self, "_file_chooser", None), "hwnd", 0) or 0),
+                int(getattr(getattr(self, "_hologram_view", None), "hwnd", 0) or 0),
                 *(int(h) for h in (getattr(self, "_chat_hwnds", ()) or ()) if h),
             }
             if fg in own or not u32.IsWindowVisible(fg) or u32.IsIconic(fg):
@@ -6259,6 +6439,8 @@ class Overlay:
                 self._chat_panel.hide()
             if self._file_chooser is not None and self._file_chooser.is_alive():
                 self._file_chooser.hide()
+            if self._hologram_view is not None and self._hologram_view.is_alive():
+                self._hologram_view.hide(instant=True)
             if os.name == "nt":
                 try:
                     u32 = ct.WinDLL("user32", use_last_error=True)
@@ -6307,6 +6489,7 @@ class Overlay:
                 int(getattr(self, "caption_hwnd", 0) or 0),
                 int(getattr(getattr(self, "_menu_panel", None), "hwnd", 0) or 0),
                 int(getattr(getattr(self, "_file_chooser", None), "hwnd", 0) or 0),
+                int(getattr(getattr(self, "_hologram_view", None), "hwnd", 0) or 0),
                 *(int(h) for h in (getattr(self, "_chat_hwnds", ()) or ()) if h),
             }
             if fg in own:
@@ -6413,6 +6596,23 @@ class Overlay:
         if self._chat_panel is None or not self._chat_panel.is_alive():
             self._chat_panel = _QuickPromptPill(self)
         self._file_chooser = _FileChooserPopup(self)
+        self._hologram_view = HologramFileView(
+            self,
+            ui_helpers={
+                "draw_rounded_card": _draw_rounded_card,
+                "draw_ui_text": _draw_ui_text,
+                "truncate_ui_text": _truncate_ui_text,
+                "measure_ui_text_w": _measure_ui_text_w,
+                "ext_pill_style": _ext_pill_style,
+                "format_folder_short": _format_folder_short,
+                "format_file_size_short": _format_file_size_short,
+                "get_work_area": _get_work_area,
+                "win32_set_pos": (lambda *a: _win32_window_anim_apis()[0](*a) if _win32_window_anim_apis()[0] else None),
+                "mascot_w": WIDTH,
+                "mascot_h": HEIGHT,
+                "quick_h": QUICK_WIN_H,
+            },
+        )
         self._chat_hwnd = self._chat_panel.bg_hwnd
         self._chat_hwnds = self._chat_panel.hwnds
         self.chat_open = True
@@ -6479,6 +6679,89 @@ class Overlay:
     def _is_file_chooser_visible(self) -> bool:
         fc = getattr(self, "_file_chooser", None)
         return bool(fc is not None and fc.is_visible())
+
+    def is_hologram_visible(self) -> bool:
+        hv = getattr(self, "_hologram_view", None)
+        return bool(hv is not None and hv.is_visible())
+
+    def _is_hologram_visible(self) -> bool:
+        return self.is_hologram_visible()
+
+    def dismiss_hologram(self, *, instant: bool = False) -> None:
+        hv = getattr(self, "_hologram_view", None)
+        if hv is not None and hv.is_alive():
+            hv.hide(instant=instant)
+        if self.session is not None and hasattr(self.session, "set_hologram_view"):
+            self.session.set_hologram_view(None, advance_seq=False)
+        self._cap_last_draw = None
+        self.sync_monitor_count(force_menu=True)
+
+    def toggle_hologram(self) -> None:
+        if self.closing:
+            return
+        hv = getattr(self, "_hologram_view", None)
+        if hv is None or not hv.is_alive():
+            return
+        if self.menu_open:
+            self.close_menu(animate=False)
+        if hv.is_visible():
+            self.dismiss_hologram()
+        else:
+            if self._file_chooser is not None and self._file_chooser.is_alive():
+                self._file_chooser.hide()
+            hv.open_recent_async()
+            self._cap_last_draw = None
+            self.sync_monitor_count(force_menu=True)
+
+    def hologram_file_action(self, item: dict, action: str = "open") -> None:
+        """Execute Open, Read, or Send on a file selected from Hologram File View."""
+        if self.closing or not isinstance(item, dict):
+            return
+        fpath = str(item.get("path") or "").strip()
+        fname = str(item.get("name") or os.path.basename(fpath) or "file").strip()
+        if not fpath:
+            return
+        act = str(action or "open").strip().lower()
+        self.dismiss_hologram(instant=True)
+
+        if act == "send":
+            self.open_chat(animate=False, focus=True)
+            cp = getattr(self, "_chat_panel", None)
+            if cp is not None and cp.is_alive():
+                try:
+                    cp.entry.delete(0, "end")
+                    cp.entry.insert(0, f'Send "{fpath}" to ')
+                    cp.entry.icursor("end")
+                    cp._on_text_change()
+                except Exception:
+                    pass
+            if self.session is not None:
+                self.session.set_caption(f"Type or say who to send {fname} to", done=True)
+            return
+
+        if act == "read":
+            q_bridge = getattr(self.session, "text_in_queue", None) if self.session is not None else None
+            if q_bridge is not None and not self.closing:
+                if self.session is not None:
+                    self.session.set_caption(f"Reading {fname}...", done=False)
+                q_bridge.put(f'Read "{fpath}"')
+            return
+
+        def _open_worker() -> None:
+            try:
+                from features import disk_assistant
+                res = disk_assistant.open_file_on_disk(fpath)
+                msg = f"Opened {fname}" if res.get("ok") else str(res.get("error") or f"Could not open {fname}")
+            except Exception as exc:
+                try:
+                    os.startfile(fpath)
+                    msg = f"Opened {fname}"
+                except Exception:
+                    msg = f"Error opening {fname}: {exc}"
+            if self.session is not None and not self.closing:
+                self.session.set_caption(msg, done=True)
+
+        threading.Thread(target=_open_worker, daemon=True).start()
 
     def dismiss_file_chooser(self, chosen_path: str = "", clear_ambiguous: bool = True) -> None:
         fc = getattr(self, "_file_chooser", None)
@@ -6967,6 +7250,9 @@ class Overlay:
         if self._file_chooser is not None:
             self._file_chooser.destroy()
             self._file_chooser = None
+        if self._hologram_view is not None:
+            self._hologram_view.destroy()
+            self._hologram_view = None
         self._chat_hwnd = None
         self._chat_hwnds = ()
         self.chat_open = False
@@ -6993,15 +7279,14 @@ class Overlay:
             return "mic"
         if (px - cfg["speaker_x"])**2 + (ly - SPEAKER_Y)**2 <= 22**2:
             return "speaker"
-        if (px - cfg["chat_x"])**2 + (ly - CHAT_Y)**2 <= 21**2:
-            return "chat"
-        if (px - cfg["menu_x"])**2 + (ly - MENU_Y)**2 <= 21**2:
-            return "menu"
-        if (px - cfg["close_x"])**2 + (ly - CLOSE_Y)**2 <= 21**2:
-            return "close"
-        lx1, ly1, lx2, ly2 = cfg["live_rect"]
-        if (lx1 - 2) <= px <= (lx2 + 2) and (ly1 - 3) <= ly <= (ly2 + 3):
+        if (px - cfg["live_x"])**2 + (ly - LIVE_Y)**2 <= 22**2:
             return "live"
+        if (px - cfg["chat_x"])**2 + (ly - CHAT_Y)**2 <= 22**2:
+            return "chat"
+        if (px - cfg["menu_x"])**2 + (ly - MENU_Y)**2 <= 22**2:
+            return "menu"
+        if (px - cfg["close_x"])**2 + (ly - CLOSE_Y)**2 <= 22**2:
+            return "close"
         return None
 
     def _activate_zone(self, zone):
@@ -7063,6 +7348,8 @@ class Overlay:
             self._chat_panel.sync_position()
         if self._file_chooser is not None and self._file_chooser.is_visible():
             self._file_chooser.sync_position()
+        if self._hologram_view is not None and self._hologram_view.is_visible():
+            self._hologram_view.sync_position()
 
     def _on_press(self, event):
         if self.closing:
@@ -7070,7 +7357,7 @@ class Overlay:
         lx = event.x_root - self.left
         ly = event.y_root - self.top
         zone = self._hit_zone(lx, ly)
-        in_pill = self.anim >= 0.85 and PAD_X <= lx <= PAD_X + PILL_WIDTH and abs(ly - PILL_CY) <= 28
+        in_pill = self.anim >= 0.85 and PAD_X <= lx <= PAD_X + PILL_WIDTH and abs(ly - PILL_CY) <= 30
         if zone is None and not in_pill:
             self._drag_origin = None
             self._dragging = False
@@ -7219,11 +7506,16 @@ class Overlay:
         if self.menu_open and not self._drag_moved and not imploding and not self.closing:
             if getattr(self._menu_panel, "_view_mode", "menu") == "menu":
                 target_expanded = True
-        if (now - self._last_fg_poll_t) >= 0.25 and not self.closing:
+        hv_cur = getattr(self, "_hologram_view", None)
+        holo_busy = bool(hv_cur is not None and hv_cur.is_animating())
+        if holo_busy and hv_cur._anim_after_id is not None and not self.closing:
+            self.root.after(32, self.tick)
+            return
+        if not holo_busy and (now - self._last_fg_poll_t) >= 0.25 and not self.closing:
             self._last_fg_poll_t = now
             self._capture_pre_chat_hwnd()
             self._update_fullscreen_visibility()
-        if (now - self._last_mon_poll_t) >= 0.15 and not self.closing:
+        if not holo_busy and (now - self._last_mon_poll_t) >= 0.15 and not self.closing:
             self._last_mon_poll_t = now
             self.monitor_count = _active_monitor_count()
         if self._fullscreen_hidden and not self.closing and not imploding:
@@ -7329,6 +7621,31 @@ class Overlay:
                         self._cap_last_draw = None
         chooser_anim = self._file_chooser.step_animation(dt) if (self._file_chooser is not None and self._file_chooser.is_visible()) else False
 
+        # Opt-in Hologram File View (orbital recent-files carousel)
+        if self.session and hasattr(self.session, "get_hologram_view"):
+            h_seq, h_payload = self.session.get_hologram_view()
+            if h_seq != self._hologram_seq:
+                self._hologram_seq = h_seq
+                hv = getattr(self, "_hologram_view", None)
+                if hv is not None and hv.is_alive():
+                    if h_payload and not self.closing and not self._fullscreen_hidden:
+                        if self.menu_open:
+                            self.close_menu(animate=False)
+                        hv.show_payload(h_payload)
+                        self._cap_last_draw = None
+                    else:
+                        hv.hide()
+                        self._cap_last_draw = None
+                    self.sync_monitor_count(force_menu=True)
+        hv_cur = getattr(self, "_hologram_view", None)
+        if hv_cur is not None and hv_cur.is_visible():
+            if hv_cur._anim_after_id is None:
+                hologram_anim = hv_cur.step_animation(dt)
+            else:
+                hologram_anim = hv_cur.is_animating()
+        else:
+            hologram_anim = False
+
         # Smooth letter-by-letter caption transition below the mascot
         if self.session and hasattr(self.session, "get_caption"):
             cap_state = self.session.get_caption()
@@ -7385,7 +7702,7 @@ class Overlay:
             if self._cap_done and not self._cap_persist:
                 self._cap_hide_at = max(self._cap_hide_at, now + 2.2)
 
-        cap_target = 1.0 if (self._cap_text and (self._cap_persist or now < self._cap_hide_at) and not self.closing and not self.menu_open and not self._is_file_chooser_visible()) else 0.0
+        cap_target = 1.0 if (self._cap_text and (self._cap_persist or now < self._cap_hide_at) and not self.closing and not self.menu_open and not self._is_file_chooser_visible() and not self._is_hologram_visible()) else 0.0
         if self._cap_alpha != cap_target:
             rate = 30.0 if cap_target > self._cap_alpha else 10.0
             self._cap_alpha += (cap_target - self._cap_alpha) * (1.0 - math.exp(-rate * dt_cap))
@@ -7434,6 +7751,7 @@ class Overlay:
         animating = (
             imploding
             or chooser_anim
+            or hologram_anim
             or self.anim not in (0.0, 1.0)
             or self._anim_v != 0.0
             or self._bounce_y != 0.0
@@ -7540,6 +7858,9 @@ class Session:
         self._chooser_lock = threading.Lock()
         self.chooser_seq = 0
         self.chooser_payload: dict | None = None
+        self._hologram_lock = threading.Lock()
+        self.hologram_seq = 0
+        self.hologram_payload: dict | None = None
 
     def set_file_chooser(self, payload: dict | None, *, advance_seq: bool = True) -> None:
         with self._chooser_lock:
@@ -7550,6 +7871,16 @@ class Session:
     def get_file_chooser(self) -> tuple[int, dict | None]:
         with self._chooser_lock:
             return self.chooser_seq, (dict(self.chooser_payload) if isinstance(self.chooser_payload, dict) else None)
+
+    def set_hologram_view(self, payload: dict | None, *, advance_seq: bool = True) -> None:
+        with self._hologram_lock:
+            self.hologram_payload = dict(payload) if isinstance(payload, dict) else None
+            if advance_seq:
+                self.hologram_seq += 1
+
+    def get_hologram_view(self) -> tuple[int, dict | None]:
+        with self._hologram_lock:
+            return self.hologram_seq, (dict(self.hologram_payload) if isinstance(self.hologram_payload, dict) else None)
 
     def set_muted(self, muted: bool):
         self.muted = muted
@@ -7726,6 +8057,9 @@ async def run_session(session: Session, args):
     def handle_file_chooser(payload: dict | None):
         session.set_file_chooser(payload)
 
+    def handle_hologram_view(payload: dict | None):
+        session.set_hologram_view(payload)
+
     def handle_toggle_mic() -> bool:
         new_state = not bool(session.mic_muted)
         fn = getattr(session, "toggle_mic_fn", None)
@@ -7833,6 +8167,8 @@ async def run_session(session: Session, args):
             kw["on_user_text"] = handle_user_text
         if any(p.name == "on_file_chooser" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params):
             kw["on_file_chooser"] = handle_file_chooser
+        if any(p.name == "on_hologram_view" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params):
+            kw["on_hologram_view"] = handle_hologram_view
         if any(p.name == "on_toggle_mic" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params):
             kw["on_toggle_mic"] = handle_toggle_mic
         await desktop_jarvis.main(**kw)
@@ -7852,6 +8188,7 @@ async def run_session(session: Session, args):
                 pass
     finally:
         session.set_file_chooser(None)
+        session.set_hologram_view(None)
         desktop_jarvis.AudioPlayer = orig_player_cls
         desktop_jarvis.run_tool = orig_run_tool
         desktop_jarvis.sd.RawInputStream = orig_input_stream

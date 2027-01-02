@@ -1,6 +1,21 @@
 # Jarvis-Beta (Desktop Jarvis)
 
-A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, Multi-Doc Cross-Compare Q&A (`pypdf`), a Context-Aware Tone Rewriter & Clean Code/LeetCode Paster, an Auto Slide & Document Maker (`.pptx`, `.docx`, `.pdf`, `.xlsx`), Persistent Work Reminders & Timers (`reminders.json`), a persistent Personal Memory Graph (`memory.json`), Smart Booking/Venue/Canvas Guards, Offline Fallback Mode *(Under Development)*, Opt-In Webcam Hand Gestures *(Under Development)*, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
+A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, Multi-Doc Cross-Compare Q&A (`pypdf`), a Context-Aware Tone Rewriter & Clean Code/LeetCode Paster, an Auto Slide & Document Maker (`.pptx`, `.docx`, `.pdf`, `.xlsx`), Persistent Work Reminders & Timers (`reminders.json`), a persistent Personal Memory Graph (`memory.json`), an opt-in **3D Hologram File View** (`ui/hologram_view.py`), Smart Booking/Venue/Canvas Guards, Offline Fallback Mode *(Under Development)*, Opt-In Webcam Hand Gestures *(Under Development)*, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a translucent midnight-blue glass mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
+
+---
+
+## Hologram File View Preview
+
+![Jarvis-Beta Hologram File View Preview](assets/hologram_view_preview.png)
+
+> **Opt-In 3D Orbital File Shelf (`ui/hologram_view.py`)**
+
+| Control / Input | What It Does |
+| :--- | :--- |
+| **Launch (`≡` Menu → Hologram View or `hologram_files`)** | Opens recent or matching disk files on an elliptical 3D layered carousel beneath the mascot bar |
+| **Spin (`MouseWheel` / Click-Drag / `←` `→` `↑` `↓`)** | Glides frosted cards smoothly with continuous subpixel perspective scaling and analytical AA rings |
+| **Direct Jump (`1–8` keys or side-card click)** | Rotates straight to any numbered card along the shortest arc |
+| **Instant Card Actions (`Open` / `Read` / `Send`)** | Launches the file, summarizes it offline without viewer windows, or pastes straight into active chat apps |
 
 ---
 
@@ -12,10 +27,10 @@ A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`g
 - **First-Run Setup Dialog (`core/jarvis_config.py`):** Prompts for Primary & Backup Gemini API keys on first launch and persists them cleanly in `.env` or `%APPDATA%\Jarvis-Beta\.env` (`--setup` reopens anytime).
 
 ### 2. Floating Mascot Overlay & Mascot Menu (`ui/overlay.py` + `ui/layered_window.py`)
-- **Click-Through Top-Bar Mascot:** Per-pixel alpha layered window (`UpdateLayeredWindow` + `WS_EX_NOACTIVATE`) with 4×-supersampled rendering, edge-aware bar expansion (left/center/right), spring bounce, blinking eyes, smooth letter-by-letter floating captions, mic mute, speaker mute (captions-only by default), live-screen toggle, numbered interactive file chooser overlay, and spherical implosion exit animation.
-- **Mascot Menu UI (`≡` Button):** 4×-AA matte charcoal interface with smooth single-window slide+fade transitions, spring scrolling, and 5 tabs:
+- **Translucent Glass Top-Bar Mascot:** Per-pixel alpha layered window (`UpdateLayeredWindow` + `WS_EX_NOACTIVATE`) with 4×-supersampled anti-aliased geometry, translucent midnight-blue glass bar, edge-aware bar expansion (left/center/right), spring bounce, blinking eyes, smooth letter-by-letter floating captions, mic mute, speaker mute (captions-only by default), live-screen toggle, numbered interactive file chooser overlay, and spherical implosion exit animation.
+- **Mascot Menu UI (`≡` Button):** 4×-AA matte charcoal interface with smooth single-window slide+fade transitions, spring scrolling, sidebar quick toggles (**Hologram View** & **Hand Gestures (Dev)**), and 5 tabs:
   - **How to Use** — quick start guide & control overview
-  - **Features** — 20 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, Per-App Audio Mixer, Multi-Doc Q&A, Smart Writer, Personal Memory Vault, Offline Fallback *(Under Development)*, Webcam Hand Gestures *(Under Development)*, Workflow Guards, Auto Slide & Document Maker, and Timers & Work Reminders (plus a quick **Hand Gestures (Dev)** sidebar toggle)
+  - **Features** — 21 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, Per-App Audio Mixer, Multi-Doc Q&A, Smart Writer, Personal Memory Vault, Offline Fallback *(Under Development)*, Webcam Hand Gestures *(Under Development)*, Workflow Guards, Auto Slide & Document Maker, Timers & Work Reminders, and 3D Hologram File View
   - **Voice & Shortcuts** — spoken examples across all capabilities & keyboard shortcut reference
   - **Settings** — live customization without hand-editing `.env`
   - **About** — active model, voice, FPS, speed, accent, key count, and config paths
@@ -109,6 +124,11 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`core/jarvis_config.p
 - **Natural Time Parsing & Context Snapshots:** Supports relative delays (*"in 10 minutes"*, *"after 30 seconds"*, *"1 hour 15 minutes"*, *"half an hour"*, *"few minutes"*), clock times (*"at 5:30 PM"*, *"tomorrow at 9 AM"*), `list`, `cancel` (ID/query/`cancel_all`), and `snooze`, plus optional active window/URL capture when you reference current work (*"Remind me about this repo in 20 minutes"*).
 - **Custom Soft Chime + HUD & Voice Alerts:** Synthesizes a gentle 2-note chime (`numpy` + `wave` + `winsound.PlaySound` `SND_MEMORY | SND_ASYNC`) with zero background AI quota, alerting cleanly both while online (`run_monitors()`) and during offline reconnect waits (`_wait_until_network_back()`).
 
+### 21. Opt-In 3D Hologram File View (`ui/hologram_view.py`)
+- **Frosted Orbital File Carousel (`hologram_files`):** Toggle from the **Mascot Menu (`≡`) → Hologram View** or by voice/chat (*"Show my recent files in hologram view"*, *"Show recent PDFs in hologram"*) to display recent or matching disk files as 3D tilted translucent glass cards floating cleanly beneath the mascot bar.
+- **Continuous Mipmapped Subpixel Scrolling:** Uses OpenCV SIMD premultiplied `RGBa` mipmap warping paired with `UpdateLayeredWindow` DIB pooling for fluid wheel scrolling, click-and-drag swiping, arrow keys (`←` / `→` / `↑` / `↓`), direct click, and `1–8` number shortcuts with analytical anti-aliased orbit rings.
+- **Live Thumbnails & Instant Card Actions:** Renders PDF page previews and image thumbnails asynchronously while giving every front card direct **`Open`**, **`Read`** (non-opening summary), and **`Send`** (share to active apps) buttons, plus `Enter` to open and `Esc` or top-right `(✕)` to close cleanly.
+
 ---
 
 ## Project Structure
@@ -118,8 +138,8 @@ Jarvis-Beta/
 ├── Jarvis.pyw / desktop_jarvis.py / Launch Jarvis.bat / Jarvis-Beta.spec
 ├── core/        # Engine runtime parts, UIA/OCR, prompts, monitors, config & tool dispatcher
 ├── features/    # All standalone capability modules (docs, reminders, writer, recall, vision QA, etc.)
-├── ui/          # Floating mascot overlay & Win32 transparent window helpers
-└── assets/      # Mascot artwork & icons
+├── ui/          # Floating mascot overlay, 3D Hologram File View & Win32 transparent window helpers
+└── assets/      # Mascot artwork, Hologram preview asset & icons
 ```
 
 | Path | Purpose |
@@ -130,12 +150,12 @@ Jarvis-Beta/
 | `Jarvis-Beta.spec` | PyInstaller specification for building standalone `dist\Jarvis-Beta.exe` |
 | `requirements.txt` | Python package dependencies |
 | `core/jarvis_config.py` | Portable config/log paths (`%APPDATA%\Jarvis-Beta`), `.env` & `settings.json` persistence, `resource_path()`, startup CLI merging, and API key setup dialog |
-| `core/jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 35 `TOOLS` declarations |
+| `core/jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 36 `TOOLS` declarations |
 | `core/jarvis_vision.py` | Multi-layer Windows UIA tree walker, persistent `Windows.Media.Ocr` worker, canvas seat-grid annotation, and SoM badges |
-| `core/jarvis_apps.py` | Start Menu/PWA cache, window management, browser tab control, chooser overlay emission, and HUD status callbacks |
+| `core/jarvis_apps.py` | Start Menu/PWA cache, window management, browser tab control, chooser/hologram emission, and HUD status callbacks |
 | `core/jarvis_media.py` | Media playback verification, WebView2 focus bridge helpers, volume/slider control, and fullscreen state verification |
 | `core/jarvis_monitors.py` | `CF_HDROP` cross-app file paste/WhatsApp self-chat sender, chat deletion, File Open dialog helpers, and `_MonitorManager` |
-| `core/jarvis_tools.py` | `run_tool()` dispatcher connecting desktop, browser, media, monitors, disk search/reader, docs, reminders, OS controls, X-Ray, and screen recall |
+| `core/jarvis_tools.py` | `run_tool()` dispatcher connecting desktop, browser, media, monitors, disk search/reader, docs, reminders, OS controls, X-Ray, hologram view, and screen recall |
 | `features/disk_assistant.py` | Async file indexer, Gemini semantic search + lexical/chooser ranking, non-opening file/ID reader, and Downloads organizer |
 | `features/file_transform.py` | Offline Pillow + Windows WinRT PDF size-budget compressor, format converter, page extractor, and transform deduplication cache |
 | `features/screen_recall.py` | 60-minute deduped Visual Time-Machine ring buffer, URL/privacy tracker, lazy OCR, and multimodal recall/reopen |
@@ -152,8 +172,9 @@ Jarvis-Beta/
 | `features/audio_mixer.py` | Per-application Windows Core Audio mixer (`list`, `set`, `up`, `down`, `mute`, `unmute`, `duck_others`) via `comtypes` |
 | `features/system_controls.py` | Direct Windows controls (brightness, battery, CPU/RAM, Wi-Fi, Bluetooth, Dark Mode, Lock PC, and PNG screenshot capture) |
 | `ui/overlay.py` | Floating top-center mascot overlay UI, interactive pill/chooser cards, captions, and 4×-AA Mascot Menu & Settings panel |
-| `ui/layered_window.py` | Win32 `UpdateLayeredWindow` and `SetLayeredWindowAttributes` helpers for transparent, non-activating (`WS_EX_NOACTIVATE`) windows |
-| `assets/` | Mascot artwork (`Curled Ultramarine Ribbon Mascot.png`) and application icon (`jarvis_icon.ico`) |
+| `ui/hologram_view.py` | Opt-in 3D orbital Hologram File View window (`HologramFileView`) with mipmapped subpixel warping, wheel/drag/key navigation, and live file actions |
+| `ui/layered_window.py` | Win32 `UpdateLayeredWindow`, persistent DIB surface pool, and `SetLayeredWindowAttributes` helpers for transparent (`WS_EX_NOACTIVATE`) windows |
+| `assets/` | Mascot artwork (`Curled Ultramarine Ribbon Mascot.png`), Hologram View preview (`hologram_view_preview.png`), and application icon (`jarvis_icon.ico`) |
 
 ---
 
@@ -247,7 +268,7 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 ## Built-in Tools
 
-`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `compare_disk_files`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `smart_write`, `memory_vault`, `hand_gestures`, `create_document`, `reminder`, `execute_goal`, and `quit_jarvis`.
+`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `compare_disk_files`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `smart_write`, `memory_vault`, `hand_gestures`, `hologram_files`, `create_document`, `reminder`, `execute_goal`, and `quit_jarvis`.
 
 ---
 
