@@ -8,3 +8,4 @@ comtypes
 pycaw==20260927
 psutil>=7
 sherpa-onnx>=2.0
+mediapipe>=1.5

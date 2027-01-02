@@ -1423,6 +1423,8 @@ def _score_ui_node(cname: str, ctype: str, cx: int, cy: int, needle: str, tokens
     is_exact = low == needle
     if len(needle) <= 1:
         is_part = bool(needle) and bool(_rs_ui.search(rf"(?:^|\s){_rs_ui.escape(needle)}(?:\s|$)", low))
+    elif needle.isdigit() and len(needle) <= 3:
+        is_part = bool(_rs_ui.search(rf"(?<![0-9:]){_rs_ui.escape(needle)}(?![0-9:])", low))
     else:
         is_part = bool(needle) and needle in low
     content_toks = [t for t in tokens if t not in _FUZZY_STOP_WORDS]
@@ -1437,13 +1439,25 @@ def _score_ui_node(cname: str, ctype: str, cx: int, cy: int, needle: str, tokens
     _n_digit_toks = _rs_ui.findall(r"\d+", needle)
     _digits_ok = (not _n_digit_toks) or (len(needle) <= 4) or any(dg in low for dg in _n_digit_toks)
     if allow_fuzzy and _digits_ok and not (is_exact or is_part or token_hits >= min_hits) and len(needle) >= 4:
-        head = low.splitlines()[0].strip()[:60]
-        if len(set(needle) & set(head)) >= min(3, len(needle)):
-            words = head.split()[:4]
-            sim = max(
-                [SequenceMatcher(None, needle, head).ratio()]
-                + [SequenceMatcher(None, needle, w).ratio() for w in words]
+        head = low.splitlines()[0].strip()[:90]
+        head_words = _rs_ui.findall(r"[a-z0-9]+", head)[:10]
+        if tok_pool and head_words:
+            f_tok_hits = sum(
+                1 for tok in tok_pool
+                if _tok_present(tok)
+                or (len(tok) >= 4 and any(SequenceMatcher(None, tok, w).ratio() >= 0.78 for w in head_words if len(w) >= 3))
             )
+            if f_tok_hits >= min_hits:
+                sim = max(sim, min(0.95, 0.78 + 0.04 * f_tok_hits))
+        if sim < 0.78 and len(set(needle) & set(head)) >= min(3, len(needle)):
+            if tok_pool:
+                sim = max(sim, SequenceMatcher(None, needle, head).ratio())
+            else:
+                words = head_words or head.split()[:10]
+                sim = max(
+                    [sim, SequenceMatcher(None, needle, head).ratio()]
+                    + [SequenceMatcher(None, needle, w).ratio() for w in words]
+                )
     if not (is_exact or is_part or token_hits >= min_hits or sim >= 0.78):
         return False
 
@@ -1940,7 +1954,7 @@ def _find_ui_elements_by_name(
         return hits
 
 
-def _collect_spatial_ui_nodes(scope: str = "active", max_scan: int = 500) -> list[dict]:
+def _collect_spatial_ui_nodes(scope: str = "active", max_scan: int = 1200, budget: float = 0.32) -> list[dict]:
     """Collect interactive + visible text UIA nodes in one cached pass for spatial card/date/seat lookup."""
     nodes: list[dict] = []
     seen: set[tuple[str, int, int]] = set()
@@ -1954,7 +1968,7 @@ def _collect_spatial_ui_nodes(scope: str = "active", max_scan: int = 500) -> lis
             pool = _uia_find_all_cached(
                 start_root,
                 tuple(INTERACTIVE_TYPES) + ("TextControl",),
-                budget=0.20,
+                budget=budget,
                 max_scan=max_scan,
             ) or []
             for cname, ctype, cx, cy in pool:
@@ -1992,10 +2006,14 @@ def _find_text_or_ocr_anchors(anchor_q: str, scope: str = "active", allow_ocr: b
             exact.append({"name": n["name"], "type": n["type"], "cx": n["cx"], "cy": n["cy"]})
         elif q in nl:
             partial.append({"name": n["name"], "type": n["type"], "cx": n["cx"], "cy": n["cy"]})
-    if exact or partial:
-        return _sort_ui_reading_order(exact or partial)
+    if exact:
+        return _sort_ui_reading_order(exact)
     if allow_ocr and scope == "active":
-        return _find_ocr_matches(anchor_q)
+        ocr_hits = _find_ocr_matches(anchor_q)
+        if ocr_hits:
+            return ocr_hits
+    if partial:
+        return _sort_ui_reading_order(partial)
     return []
 
 

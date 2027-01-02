@@ -659,6 +659,22 @@ def _active_monitor_count() -> int:
     return len(_read_active_monitors())
 
 
+def _get_hand_gestures():
+    """Return hand_gestures module if loaded without forcing eager imports on startup."""
+    return sys.modules.get("hand_gestures")
+
+
+def _gestures_active() -> bool:
+    """Return True when the webcam hand-gesture watcher is currently running."""
+    hg = _get_hand_gestures()
+    if hg is None or not hasattr(hg, "get_status"):
+        return False
+    try:
+        return bool(hg.get_status().get("active"))
+    except Exception:
+        return False
+
+
 def _draw_menu_vector(canvas, draw, x, y, menu_open, hovered, accent: str = "ultramarine", monitor_count: int = 0):
     s = SCALE
     if menu_open:
@@ -1423,6 +1439,20 @@ _FEATURES_CATALOG = [
             "Handles local [CHAT] app, file, Wi-Fi/volume & memory commands without internet; local voice STT is in progress.",
         ],
     ),
+    (
+        "GESTURES (DEV)",
+        "Webcam Hand Gestures (Under Development)",
+        [
+            "Opt-in webcam mode (Open Palm=Play/Pause, Finger on Lips=Mute/Unmute); runs on local CPU with zero AI quota.",
+        ],
+    ),
+    (
+        "WORKFLOW GUARDS",
+        "Smart Date, Venue & Canvas Guards",
+        [
+            "Enforces requested dates & venues first, matches partial names fuzzily, and guards canvas seat clicks.",
+        ],
+    ),
 ]
 
 _VOICE_EXAMPLES = [
@@ -1435,6 +1465,7 @@ _VOICE_EXAMPLES = [
     ("Smart Writer", '"Rewrite this Gmail box concisely & politely"  •  "Solve this LeetCode in Python"'),
     ("Memory Vault", '"Remember Rohit owes me 500"  •  "Who owes me money?"  •  "Forget dinner money"'),
     ("Offline (Dev)", 'Chat: "Open PowerPoint"  •  "Open Verisk PDF"  •  "Battery"  •  Voice (Dev): "Open Notepad"'),
+    ("Gestures (Dev)", '"Turn on hand gestures"  •  "Set gesture mute to mic"  •  "Turn off hand gestures"'),
     ("Time-Machine", '"What error did I see 15 min ago?"  •  "Pull back up that GitHub repo"'),
     ("Screen X-Ray", '"Check if this laptop price is good"  •  "Find that GitHub tool in this video"  •  "Open the Flipkart deal"'),
     ("File Studio", '"Compress resume under 1 MB and send"  •  "Convert PAN PNG to JPG under 200 KB"'),
@@ -2271,6 +2302,16 @@ _FEATURES_BENTO: tuple[tuple[str, tuple[int, int, int], str, str, str, tuple[str
         "Runs [CHAT] app, file, Wi-Fi/volume & memory actions offline; Moonshine local voice is in dev.",
         ("[CHAT] Works", "Local Files", "Voice In Dev"),
     ),
+    (
+        "system", _CG_RGB["amber"], "GESTURES (DEV)", "Hand Gestures (Under Development)",
+        "Opt-in webcam mode (Palm=Play/Pause, Lips=Mute/Unmute); off by default with zero AI quota.",
+        ("Opt-In Toggle", "MediaPipe CPU", "Under Dev"),
+    ),
+    (
+        "apps", _CG_RGB["blue"], "WORKFLOW GUARDS", "Date, Venue & Canvas Guards",
+        "Enforces requested dates & in-page venue filters first, fuzzy matches partial names & guards canvas seats.",
+        ("Auto Date Gate", "Venue Guard", "Canvas Safe"),
+    ),
 )
 
 _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...] = (
@@ -2283,6 +2324,7 @@ _VOICE_CARDS: tuple[tuple[str, tuple[int, int, int], str, tuple[str, ...]], ...]
     ("writer", _CG_RGB["violet"], "Smart Writer & Code Paste", ('"Rewrite this Gmail box concisely & politely"', '"Turn into a recruiter DM"', '"Solve this LeetCode in Python"')),
     ("router", _CG_RGB["emerald"], "Personal Memory Vault", ('"Remember Rohit owes me 500"', '"Who owes me money?"', '"Rohit paid back"', '"Forget dinner money"')),
     ("system", _CG_RGB["amber"], "Offline Fallback (Under Dev)", ('Chat: "Open PowerPoint"', 'Chat: "Open Verisk PDF"', 'Chat: "Battery"', 'Voice (Dev): "Open Notepad"')),
+    ("system", _CG_RGB["amber"], "Hand Gestures (Under Dev)", ('"Turn on hand gestures"', '"Set gesture mute to mic"', '"Turn off hand gestures"')),
     ("recall", _CG_RGB["blue"], "Visual Time-Machine", ('"What error did I see 15 min ago?"', '"What was that Amazon price?"', '"Pull back up that GitHub repo"')),
     ("xray", _CG_RGB["teal"], "Live Screen X-Ray", ('"Check if this laptop price is good"', '"Compare on Flipkart and Amazon"', '"Find that GitHub tool in this video"')),
     ("transform", _CG_RGB["emerald"], "Offline File Studio", ('"Compress Verisk PDF under 1 MB"', '"Convert PAN PNG to JPG under 200 KB"', '"Extract pages 1-2"')),
@@ -2497,7 +2539,7 @@ class _DesktopWorkspacePanel:
             + mon_h
             + self._px(10)
             + self._px(14)
-            + 3 * self._px(32)
+            + 4 * self._px(32)
             + self._px(10)
             + self._px(65)
             + self._px(8)
@@ -3131,9 +3173,11 @@ class _DesktopWorkspacePanel:
         keys_cnt = len(jarvis_config.load_gemini_keys())
         sess = self.overlay.session
         raw_state = ("Stopping" if sess.stop.is_set() else (sess.state or "Standby")) if sess else "Standby"
+        gest_on = _gestures_active()
+        gest_busy = bool(getattr(self.overlay, "_gestures_busy", False))
         key = (
             self._view_mode, self.active_tab, self.overlay.live, self.overlay.mic_muted,
-            self.overlay.muted, self.overlay.fps, self.overlay.voice, raw_state,
+            self.overlay.muted, gest_on, gest_busy, self.overlay.fps, self.overlay.voice, raw_state,
             keys_cnt, self._hover_side, mon_sig, w, h,
         )
         if not force and key == self._last_side_key:
@@ -3215,7 +3259,7 @@ class _DesktopWorkspacePanel:
         # --- Active Monitors & Quick Stop Strip (strictly pinned above Controls & Footer) ---
         foot_h = self._px(65)
         fy = h - foot_h - self._px(5)
-        ctrl_reserve = self._px(14) + 3 * self._px(30) + 2 * self._px(2) + self._px(18)
+        ctrl_reserve = self._px(14) + 4 * self._px(30) + 3 * self._px(2) + self._px(18)
 
         mon_hdr_y = y
         mon_lbl = f"MONITORS ({len(mons)})" if mons else "MONITORS"
@@ -3303,6 +3347,7 @@ class _DesktopWorkspacePanel:
             ("sw_live", "Live Screen", f"{self.overlay.fps:g} FPS" if self.overlay.live else "Off", self.overlay.live, self.overlay.toggle_live),
             ("sw_mic", "Microphone", "Muted" if self.overlay.mic_muted else "Listening", not self.overlay.mic_muted, self.overlay.toggle_mic),
             ("sw_spk", "Speaker Voice", "Muted" if self.overlay.muted else "Active", not self.overlay.muted, self.overlay.toggle_speaker),
+            ("sw_gest", "Hand Gestures (Dev)", "Working..." if gest_busy else ("Webcam active (Dev)" if gest_on else "Under dev • Off"), gest_on, self.overlay.toggle_gestures),
         ]
         row_h = self._px(30)
         row_gap = self._px(2)
@@ -5856,6 +5901,7 @@ class Overlay:
         self._last_fg_poll_t = 0.0
         self._last_mon_poll_t = 0.0
         self.monitor_count = _active_monitor_count()
+        self._gestures_busy = False
         self._fullscreen_hidden = False
         self._genie_mode = None
         self._genie_u = 0.0
@@ -6606,6 +6652,69 @@ class Overlay:
         if self._chat_panel is not None and self._chat_panel.is_alive():
             self._chat_panel.sync_live_state(force=True)
 
+    def toggle_gestures(self):
+        if self._gestures_busy:
+            return
+        self._gestures_busy = True
+        want_enable = not _gestures_active()
+        if self.session is not None and want_enable:
+            self.session.set_caption("Starting hand gestures...", done=True, persist=False)
+        if self._menu_panel is not None and self._menu_panel.is_alive():
+            self._menu_panel.sync_live_state(force=True)
+
+        def _worker():
+            res: dict = {}
+            try:
+                import hand_gestures as _hg
+                dj = _get_desktop_jarvis()
+                if want_enable:
+                    run_fn = getattr(dj, "run_tool", None) if dj is not None else None
+                    st_fn = (getattr(dj, "_report_status", None) if dj is not None else None) or (
+                        (lambda msg, persist=False: self.session and self.session.set_caption(msg, done=True, persist=persist))
+                    )
+                    title_fn = getattr(dj, "_active_window_title", None) if dj is not None else None
+                    exit_ev = getattr(dj, "APP_EXIT", None) if dj is not None else None
+                    res = _hg.start_watcher(
+                        run_tool_fn=run_fn,
+                        status_cb=st_fn,
+                        active_title_fn=title_fn,
+                        toggle_mic_fn=lambda: (self.root.after(0, self.toggle_mic), not bool(self.mic_muted))[1],
+                        app_exit_event=exit_ev,
+                        persist_env=False,
+                    )
+                else:
+                    res = _hg.stop_watcher(persist_env=False)
+            except Exception as exc:
+                res = {"ok": False, "error": str(exc) or type(exc).__name__}
+
+            def _finish():
+                self._gestures_busy = False
+                if self.session is not None:
+                    if not res.get("ok"):
+                        err = str(res.get("error") or "Hand gestures failed.")
+                        self.session.set_caption(err, done=True, persist=False)
+                    elif want_enable:
+                        self.session.set_caption(
+                            "Gestures on: Open palm=Play/Pause, Lips=Mute/Unmute",
+                            done=True,
+                            persist=False,
+                        )
+                    else:
+                        self.session.set_caption("Hand gestures off.", done=True, persist=False)
+                self.last_frame = None
+                self.draw(self.session.state if self.session else "")
+                if self._menu_panel is not None and self._menu_panel.is_alive():
+                    self._menu_panel.sync_live_state(force=True)
+                if self._chat_panel is not None and self._chat_panel.is_alive():
+                    self._chat_panel.sync_live_state(force=True)
+
+            try:
+                self.root.after(0, _finish)
+            except Exception:
+                self._gestures_busy = False
+
+        threading.Thread(target=_worker, name="ToggleGestures", daemon=True).start()
+
     def set_accent(self, accent_name: str, save: bool = True) -> None:
         key = _apply_menu_accent(accent_name)
         self.accent = key
@@ -6803,6 +6912,7 @@ class Overlay:
             session.get_chat_hwnd_fn = self._get_chat_hwnd
         if hasattr(session, "get_chat_hwnds_fn"):
             session.get_chat_hwnds_fn = self._get_chat_hwnds
+        session.toggle_mic_fn = lambda: self.root.after(0, self.toggle_mic)
 
         def run():
             try:
@@ -6830,6 +6940,12 @@ class Overlay:
         self._chat_hwnd = None
         self._chat_hwnds = ()
         self.chat_open = False
+        hg = _get_hand_gestures()
+        if hg is not None and hasattr(hg, "stop_watcher"):
+            try:
+                hg.stop_watcher(persist_env=False)
+            except Exception:
+                pass
         dj = _get_desktop_jarvis()
         if dj is not None and getattr(dj, "APP_EXIT", None) is not None:
             dj.APP_EXIT.set()
@@ -7202,7 +7318,7 @@ class Overlay:
                         if self._cap_persist:
                             self._cap_hide_at = float("inf")
                         else:
-                            hold = max(5.0, min(10.0, 2.8 + 0.055 * len(cap_txt))) if cap_done else 12.0
+                            hold = max(2.2, min(4.8, 1.4 + 0.03 * len(cap_txt))) if cap_done else 8.0
                             self._cap_hide_at = max(self._cap_hide_at, now + hold)
                     else:
                         if self._cap_done and not cap_done:
@@ -7225,7 +7341,7 @@ class Overlay:
                         if self._cap_persist:
                             self._cap_hide_at = float("inf")
                         else:
-                            hold = max(5.0, min(10.0, 2.8 + 0.055 * len(cap_txt))) if cap_done else 12.0
+                            hold = max(2.2, min(4.8, 1.4 + 0.03 * len(cap_txt))) if cap_done else 8.0
                             self._cap_hide_at = now + hold
                 else:
                     self._cap_persist = False
@@ -7237,7 +7353,7 @@ class Overlay:
             reveal_speed = max(480.0, rem_px / 0.42)
             self._cap_reveal_px = min(self._cap_total_px, self._cap_reveal_px + reveal_speed * dt_cap)
             if self._cap_done and not self._cap_persist:
-                self._cap_hide_at = max(self._cap_hide_at, now + 4.5)
+                self._cap_hide_at = max(self._cap_hide_at, now + 2.2)
 
         cap_target = 1.0 if (self._cap_text and (self._cap_persist or now < self._cap_hide_at) and not self.closing and not self.menu_open and not self._is_file_chooser_visible()) else 0.0
         if self._cap_alpha != cap_target:
@@ -7580,6 +7696,15 @@ async def run_session(session: Session, args):
     def handle_file_chooser(payload: dict | None):
         session.set_file_chooser(payload)
 
+    def handle_toggle_mic() -> bool:
+        new_state = not bool(session.mic_muted)
+        fn = getattr(session, "toggle_mic_fn", None)
+        if callable(fn):
+            fn()
+        elif hasattr(session, "set_mic_muted"):
+            session.set_mic_muted(new_state)
+        return new_state
+
     def muted_raw_input_stream(*s_args, **s_kwargs):
         orig_cb = s_kwargs.get("callback")
         if orig_cb is not None:
@@ -7678,6 +7803,8 @@ async def run_session(session: Session, args):
             kw["on_user_text"] = handle_user_text
         if any(p.name == "on_file_chooser" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params):
             kw["on_file_chooser"] = handle_file_chooser
+        if any(p.name == "on_toggle_mic" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params):
+            kw["on_toggle_mic"] = handle_toggle_mic
         await desktop_jarvis.main(**kw)
 
     try:

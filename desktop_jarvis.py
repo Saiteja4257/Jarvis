@@ -44,6 +44,7 @@ import audio_mixer
 import disk_assistant
 import file_transform
 import folder_qa
+import hand_gestures
 import llm_router
 import memory_graph
 import offline_commands
@@ -52,6 +53,8 @@ import screen_xray
 import smart_snip
 import smart_writer
 import system_controls
+
+_GESTURE_TOGGLE_MIC_CB = None
 
 jarvis_config.apply_env_defaults()
 
@@ -121,8 +124,10 @@ if TYPE_CHECKING:
         _VIDEO_PLAY_TARGETS,
         _extract_requested_song_query,
         _find_search_edit,
+        _focus_inpage_filter_search,
         _find_spotify_play_buttons,
         _is_spotify_window,
+        _perform_xy_click,
         _should_autoplay_spotify_search,
         _spotify_norm_title,
         _try_inpage_filter_search,
@@ -162,9 +167,11 @@ if TYPE_CHECKING:
         _LAST_CLICKED_UI_TARGET,
         _SEARCH_INPUT_HINTS,
         _TEXT_PLACEHOLDER_HINTS,
+        _active_window_bbox,
         _active_window_hwnd,
         _active_window_title,
         _begin_active_turn_token,
+        _collect_spatial_ui_nodes,
         _detect_canvas_seat_map_ready,
         _ensure_ocr_worker,
         _grid_overlay,
@@ -173,12 +180,14 @@ if TYPE_CHECKING:
         _is_open_choice_utterance,
         _is_search_box_target_name,
         _is_transactional_button_target,
+        _ocr_extract_lines,
         _run_tool_with_turn_token,
         _should_route_idle_stop_to_media,
         _stop_ocr_worker,
         _thumb_changed,
         cancel_active_goal,
         capture_screen_jpeg_b64,
+        get_som_tags_summary,
     )
     _FILE_CHOOSER_CALLBACK: Any
     _LAST_FS_INTENT: str
@@ -1305,7 +1314,7 @@ def _build_live_system_instruction(custom_live_prompt: str = "") -> str:
         f"Local time: {now_dt.strftime('%I:%M %p').lstrip('0')}.\n"
         "LONGER MULTI-STEP WORKFLOWS, AMBIGUITY & ADAPTATION RULES:\n"
         "A. ZERO WASTED CALLS: Whenever open_app (with ui_ready=true), click_ui_element, scroll_screen, or type_text ALREADY returns a fresh screenshot (and tags/visible_elements), act directly from it — NEVER call see_screen({}) redundantly unless still_opening=true or the screen looks half-loaded/unchanged. NEVER repeat list_ui_elements({}) consecutively. If the target movie/product card is ALREADY visible on screen, click it directly — NEVER also click 'Search'. NEVER invent guessed deep booking URLs (like /movie-id/20261231) — open the main site URL and navigate cleanly via UI clicks. On Windows Calculator, pass math expressions directly via type_text(text='18*5', press_enter=True) instead of clicking digit buttons.\n"
-        "B. STRICT BOOKING / RESERVATION ORDER (Movies, Events, Travel, Dining): Select City/Venue -> Date FIRST AT THE TOP BEFORE scrolling down or searching cinemas (scrolling hides the date strip! Always pass BOTH weekday and day number e.g. click_ui_element({'name': 'THU 31'}) BEFORE picking any showtime — NEVER click bare weekday like 'THU' with index=2! And once on showtimes, NEVER click the top movie-title header link like 'Reality - (Telugu)' which goes back!) -> Showtime -> Ticket Count -> Seat Selection -> Click Pay/Proceed to Checkout, then STOP at Checkout/Pay.\n"
+        "B. STRICT BOOKING / RESERVATION ORDER (Movies, Events, Travel, Dining): Select Date FIRST from visible date pills/date_candidates once on the showtimes/dates page (do NOT scroll up/down or press ['ctrl', 'f'] when dates or slots are already visible; NEVER click a top-bar sitewide 'Search for Movies, Events...' box after entering showtimes — use the filter icon below the date strip or pass near='<venue>' directly on the slot; change City only if the current city is wrong; never click bare weekday like 'THU' alone or the movie header link which navigates back) -> Showtime -> Ticket Count -> Seat Selection -> Click Pay/Proceed to Checkout, then STOP at Checkout/Pay.\n"
         "C. VISUAL / CANVAS SEAT MAPS (e.g. BookMyShow): Never ask confirmation BEFORE picking seats or say 'manual selection required' when a seat (or fallback) was requested! If list_ui_elements exposes no seat controls or returns canvas_layout=true / seat_map_canvas_ready=true, do NOT loop list_ui_elements, click top-bar showtimes, or call execute_goal. NEVER click grey/sold seats or blank white margins; use exact green `avail` coordinates from `canvas_seat_rows` (or click a visibly green-bordered available seat aligned with red `y=` row markers), verify `seat_selected=true` with a visible 'Pay' button FIRST, then click 'Pay' if payment was requested — NEVER claim a seat is selected or Payment page is open while still on the seat map.\n"
         "D. GENUINE AMBIGUITY (ASK ONCE): If multiple valid options match an underspecified request (e.g. 'evening show' matches both 04:35 PM and 07:40 PM at the same theater, multiple formats/screens, multiple variants/contacts/files, or a requested seat is sold when the user did NOT ask for a fallback), ask ONE concise clarifying question listing the visible choices and wait — once the user answers, continue and finish ALL remaining steps of the workflow.\n"
         "E. MID-TASK ADAPTATION: If the user changes a detail or gives a new instruction while you are mid-task (via voice OR chat), immediately drop the superseded parameter/step and adapt from the current screen cleanly."
@@ -1383,6 +1392,824 @@ def _is_bare_resume_phrase(text: str) -> bool:
     return s in _BARE_RESUME_PHRASES
 
 
+_AUTO_CHOICE_RE = re.compile(
+    r"\b(?:any\s*time|any\s*where|anything|any|your\s+wish|you\s+decide|whichever|whatever)\b",
+    re.IGNORECASE,
+)
+
+_RELATIVE_DAY_OFFSETS: tuple[tuple[re.Pattern[str], int], ...] = (
+    (re.compile(r"\bday\s+after\s+tomorrow\b", re.IGNORECASE), 2),
+    (re.compile(r"\btomorrow\b", re.IGNORECASE), 1),
+    (re.compile(r"\btoday\b", re.IGNORECASE), 0),
+)
+
+_WEEKDAY_MAP: dict[str, int] = {
+    "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+    "friday": 4, "saturday": 5, "sunday": 6,
+}
+
+_MONTH_MAP: dict[str, int] = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+
+_WEEKDAY_RE = re.compile(
+    r"\b(next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+    re.IGNORECASE,
+)
+_MONTH_DAY_RE = re.compile(
+    r"\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"|(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?)\b",
+    re.IGNORECASE,
+)
+_ORDINAL_ON_DAY_RE = re.compile(r"\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b", re.IGNORECASE)
+
+
+_DATE_TYPO_ALIASES: dict[str, str] = {
+    "tmr": "tomorrow", "tmrw": "tomorrow", "tmmrw": "tomorrow",
+    "2moro": "tomorrow", "2mrw": "tomorrow", "tdy": "today",
+}
+_DATE_FUZZY_WORDS: tuple[str, ...] = (
+    "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+)
+
+
+def _normalize_date_typos(text: str) -> str:
+    """Normalize common typing/STT misspellings of relative-day and weekday words."""
+    import difflib
+
+    words = str(text or "").split()
+    out: list[str] = []
+    for raw_w in words:
+        m_w = re.match(r"^([^a-z0-9]*)([a-z0-9]+)([^a-z0-9]*)$", raw_w, re.IGNORECASE)
+        if not m_w:
+            out.append(raw_w)
+            continue
+        pre, core, suf = m_w.group(1), m_w.group(2), m_w.group(3)
+        low_c = core.lower()
+        repl = _DATE_TYPO_ALIASES.get(low_c)
+        if repl is None and len(low_c) >= 6 and low_c.isalpha():
+            cands = [w for w in _DATE_FUZZY_WORDS if w[0] == low_c[0]]
+            hit = difflib.get_close_matches(low_c, cands, n=1, cutoff=0.78)
+            if hit:
+                repl = hit[0]
+        out.append(f"{pre}{repl or core}{suf}")
+    return " ".join(out)
+
+
+def _resolve_requested_date(text: str, now_dt=None):
+    """Resolve relative, weekday, or calendar dates (even with common typos) into a concrete datetime."""
+    import datetime
+
+    s = _normalize_date_typos(" ".join(str(text or "").strip().split()))
+    if not s:
+        return None
+    ref = now_dt if now_dt is not None else datetime.datetime.now()
+
+    for rx, offset in _RELATIVE_DAY_OFFSETS:
+        if rx.search(s):
+            return ref + datetime.timedelta(days=offset)
+
+    m_md = _MONTH_DAY_RE.search(s)
+    if m_md:
+        day_s = m_md.group(1) or m_md.group(4)
+        mon_s = (m_md.group(2) or m_md.group(3) or "").lower()
+        mon = _MONTH_MAP.get(mon_s)
+        day = int(day_s or 0)
+        if mon and 1 <= day <= 31:
+            try:
+                cand = datetime.datetime(ref.year, mon, day)
+                if (cand.date() - ref.date()).days < -30:
+                    cand = datetime.datetime(ref.year + 1, mon, day)
+                return cand
+            except ValueError:
+                return None
+
+    m_wd = _WEEKDAY_RE.search(s)
+    if m_wd:
+        wd = _WEEKDAY_MAP.get(m_wd.group(2).lower())
+        if wd is not None:
+            delta = (wd - ref.weekday()) % 7
+            if m_wd.group(1) and delta == 0:
+                delta = 7
+            return ref + datetime.timedelta(days=delta)
+
+    m_ord = _ORDINAL_ON_DAY_RE.search(s)
+    if m_ord:
+        day = int(m_ord.group(1))
+        if 1 <= day <= 31:
+            yr, mo = ref.year, ref.month
+            if day < ref.day:
+                mo += 1
+                if mo > 12:
+                    mo = 1
+                    yr += 1
+            try:
+                return datetime.datetime(yr, mo, day)
+            except ValueError:
+                return None
+    return None
+
+
+def _clicked_labels_match_date(labels, target_dt) -> bool:
+    """Return True once any clicked UI label in this turn already selected target_dt."""
+    if not labels or target_dt is None:
+        return False
+    wd_abbr = target_dt.strftime("%a").lower()
+    wd_full = target_dt.strftime("%A").lower()
+    mon_abbr = target_dt.strftime("%b").lower()
+    day2 = f"{target_dt.day:02d}"
+    day_pat = re.compile(rf"\b0?{target_dt.day}\b")
+    ord_pat = re.compile(rf"^{target_dt.day}(?:st|nd|rd|th)$")
+    for raw in labels:
+        lbl = " ".join(str(raw or "").strip().lower().split())
+        if not lbl:
+            continue
+        if lbl == wd_abbr or wd_full in lbl or ord_pat.fullmatch(lbl):
+            return True
+        if len(day2) == 2 and lbl == day2:
+            return True
+        if day_pat.search(lbl) and (wd_abbr in lbl or mon_abbr in lbl):
+            return True
+    return False
+
+
+_TIME_SLOT_CLICK_RE = re.compile(
+    r"\b(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:am|pm))?\b|\b(?:1[0-2]|0?[1-9])\s*(?:am|pm)\b",
+    re.I,
+)
+_DATE_STRIP_WORDS = frozenset({
+    "sun", "mon", "tue", "wed", "thu", "fri", "sat",
+    "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    "today", "tomorrow",
+})
+
+
+def _window_title_shows_date(title: str, target_dt) -> bool:
+    """Return True when the active window title explicitly displays target_dt."""
+    if not title or target_dt is None:
+        return False
+    low = " ".join(str(title).lower().split())
+    iso_s = target_dt.strftime("%Y-%m-%d")
+    dmy_dash = target_dt.strftime("%d-%m-%Y")
+    dmy_slash = target_dt.strftime("%d/%m/%Y")
+    if iso_s in low or dmy_dash in low or dmy_slash in low:
+        return True
+    mon_abbr = target_dt.strftime("%b").lower()
+    mon_full = target_dt.strftime("%B").lower()
+    day_re = rf"0?{target_dt.day}"
+    return bool(
+        re.search(rf"\b{day_re}\s+(?:{mon_abbr}|{mon_full})\b|\b(?:{mon_abbr}|{mon_full})\s+{day_re}\b", low)
+    )
+
+
+def _extract_requested_slot_label(name: str, args: dict, som_tags: list[dict] | None = None) -> str:
+    """Extract the UI label targeted by a click action when inspectable without guessing."""
+    if name == "click_ui_element":
+        return str(args.get("name") or "").strip()
+    if name == "click_tag" and args.get("tag_id") is not None and som_tags:
+        try:
+            tid = int(float(args["tag_id"]))
+        except (TypeError, ValueError):
+            return ""
+        for tag in som_tags:
+            if tag.get("tag") == tid:
+                return str(tag.get("name") or "").strip()
+        return ""
+    if name == "click_screen" and args.get("x") is not None and args.get("y") is not None and som_tags:
+        try:
+            nx, ny = float(args["x"]), float(args["y"])
+        except (TypeError, ValueError):
+            return ""
+        best_lbl = ""
+        best_d2 = 45.0 * 45.0
+        for tag in som_tags:
+            lbl = str(tag.get("name") or "").strip()
+            xy = tag.get("xy") or []
+            if len(xy) != 2 or not _TIME_SLOT_CLICK_RE.search(lbl):
+                continue
+            d2 = (float(xy[0]) - nx) ** 2 + (float(xy[1]) - ny) ** 2
+            if d2 <= best_d2:
+                best_d2 = d2
+                best_lbl = lbl
+        return best_lbl
+    return ""
+
+
+def _click_xy_norm(name: str, args: dict, res: dict) -> tuple[float, float] | None:
+    """Return normalized (0..1000) screen coordinates of a completed click tool call."""
+    sw, sh = pyautogui.size()
+    for key in ("xy", "clicked_px"):
+        pt = res.get(key)
+        if isinstance(pt, (list, tuple)) and len(pt) == 2:
+            try:
+                return (
+                    round(float(pt[0]) / max(1, sw - 1) * 1000),
+                    round(float(pt[1]) / max(1, sh - 1) * 1000),
+                )
+            except (TypeError, ValueError):
+                pass
+    if name == "click_screen" and args.get("x") is not None and args.get("y") is not None:
+        try:
+            return float(args["x"]), float(args["y"])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _locate_date_candidates_scored(target_dt) -> list[tuple[int, dict, dict]]:
+    """Locate scored target_dt date controls in active window -> [(score, raw_item, norm_item), ...]."""
+    if target_dt is None:
+        return []
+    from datetime import timedelta
+
+    sw, sh = pyautogui.size()
+    wb = _active_window_bbox()
+    if wb and wb[2] > wb[0] and wb[3] > wb[1]:
+        wx1, wy1, wx2, wy2 = wb
+    else:
+        wx1, wy1, wx2, wy2 = 0, 0, sw, sh
+    wh = max(1, wy2 - wy1)
+    top_cut_y = wy1 + wh * 0.58
+    top_band = (wx1, wy1, wx2, min(wy2, max(wy1 + 260, int(top_cut_y))))
+
+    items: list[dict] = []
+    try:
+        for n in _collect_spatial_ui_nodes(scope="active", max_scan=420, budget=0.14):
+            items.append({
+                "name": str(n.get("name") or "").strip(),
+                "type": str(n.get("type") or "Control"),
+                "cx": int(n.get("cx", 0)),
+                "cy": int(n.get("cy", 0)),
+                "source": "uia",
+            })
+    except Exception:
+        pass
+    try:
+        for ln in _ocr_extract_lines(region_bbox=top_band, timeout=0.95):
+            ltxt = str(ln.get("t") or "").strip()
+            if ltxt:
+                items.append({
+                    "name": ltxt,
+                    "type": "OCR",
+                    "cx": int(ln.get("cx", 0)),
+                    "cy": int(ln.get("cy", 0)),
+                    "source": "ocr_line",
+                })
+            for w in ln.get("words") or []:
+                wtxt = str(w.get("t") or "").strip()
+                if wtxt:
+                    items.append({
+                        "name": wtxt,
+                        "type": "OCRWord",
+                        "cx": int(w.get("cx", 0)),
+                        "cy": int(w.get("cy", 0)),
+                        "source": "ocr_word",
+                    })
+    except Exception:
+        pass
+
+    if not items:
+        return []
+
+    day2 = f"{target_dt.day:02d}"
+    wd_abbr = target_dt.strftime("%a").lower()
+    wd_full = target_dt.strftime("%A").lower()
+    mon_abbr = target_dt.strftime("%b").lower()
+    prev_dt = target_dt - timedelta(days=1)
+    next_dt = target_dt + timedelta(days=1)
+    adj_days = {str(prev_dt.day), f"{prev_dt.day:02d}", str(next_dt.day), f"{next_dt.day:02d}"}
+    strip_tokens = _DATE_STRIP_WORDS | adj_days
+    day_re = re.compile(rf"\b0?{target_dt.day}\b")
+    num_only_re = re.compile(rf"^0?{target_dt.day}$")
+
+    tokenized = []
+    for it in items:
+        low = " ".join(it["name"].lower().split())
+        toks = set(re.findall(r"[a-z0-9]+", low))
+        tokenized.append((it, low, toks))
+
+    scored: list[tuple[int, dict]] = []
+    for it, low, toks in tokenized:
+        if not low:
+            continue
+        # Skip multi-day OCR horizontal lines (e.g. 'SAT 02 SUN 03 MON 04') whose midpoint misses the specific pill.
+        if it["source"] == "ocr_line" and len(toks) > 4 and bool(toks & adj_days):
+            continue
+        score = 0
+        has_day_word = bool(day_re.search(low))
+        has_wd_or_mon = wd_abbr in toks or wd_full in toks or mon_abbr in toks
+        if has_day_word and has_wd_or_mon:
+            score = 100
+        elif num_only_re.fullmatch(low):
+            has_date_neighbor = False
+            strong_neighbor = False
+            for oit, _olow, otoks in tokenized:
+                if oit is it or not (otoks & strip_tokens):
+                    continue
+                dx = abs(oit["cx"] - it["cx"])
+                dy = abs(oit["cy"] - it["cy"])
+                same_row = dy <= 45 and 14 <= dx <= 360
+                stacked_pill = dx <= 45 and 8 <= dy <= 85
+                if same_row or stacked_pill:
+                    has_date_neighbor = True
+                    if otoks & ({wd_abbr, wd_full, mon_abbr} | adj_days):
+                        strong_neighbor = True
+                        break
+            if has_date_neighbor:
+                score = 65 + (15 if low == day2 else 0) + (15 if strong_neighbor else 0)
+        elif low in (wd_abbr, wd_full):
+            for oit, olow, _otoks in tokenized:
+                if oit is it:
+                    continue
+                dx = abs(oit["cx"] - it["cx"])
+                dy = abs(oit["cy"] - it["cy"])
+                if num_only_re.fullmatch(olow) and ((dx <= 45 and 8 <= dy <= 85) or (dy <= 40 and 14 <= dx <= 160)):
+                    score = 75
+                    break
+        if score <= 0:
+            continue
+        if it["source"] == "uia":
+            score += 15
+        if it["cy"] <= top_cut_y:
+            score += 10
+        scored.append((score, it))
+
+    scored.sort(key=lambda pair: (-pair[0], pair[1]["cy"], pair[1]["cx"]))
+    deduped_pairs: list[tuple[int, dict]] = []
+    for sc, cand in scored:
+        if any((cand["cx"] - prev["cx"]) ** 2 + (cand["cy"] - prev["cy"]) ** 2 <= 32 * 32 for _psc, prev in deduped_pairs):
+            continue
+        deduped_pairs.append((sc, cand))
+        if len(deduped_pairs) >= 6:
+            break
+    formatted = _format_ui_items([cand for _sc, cand in deduped_pairs], limit=6)
+    return [(deduped_pairs[i][0], deduped_pairs[i][1], formatted[i]) for i in range(len(formatted))]
+
+
+def _locate_date_candidates_for_target(target_dt) -> list[dict]:
+    """Locate normalized 0..1000 target_dt date controls in the active window."""
+    return [fmt for _sc, _raw, fmt in _locate_date_candidates_scored(target_dt)]
+
+
+_GLOBAL_TOP_SEARCH_RE = re.compile(
+    r"\bsearch\s+(?:for\s+)?(?:movies?|events?|plays?|sports?|activities?|shows?|products?|brands?|everything|all|amazon|flipkart|restaurants?)\b",
+    re.I,
+)
+_IN_LISTING_LABEL_RE = re.compile(r"\b(?:book|tickets?|showtimes?|reserve|schedule|buy\s+tickets?|select\s+seats?)\b", re.I)
+
+
+def _check_global_search_redirect(
+    name: str,
+    args: dict,
+    turn_user_text: str,
+    turn_clicked_labels: list[str],
+    turn_date_selected: bool,
+) -> tuple[dict | None, str | None]:
+    """Prevent clicking global sitewide top-bar search after entering a showtimes/listing page; focus in-page filter instead."""
+    if name not in ("click_ui_element", "click_tag") or not turn_user_text:
+        return None, None
+    in_listing = bool(
+        turn_date_selected
+        or "showtime" in _active_window_title().lower()
+        or any(_IN_LISTING_LABEL_RE.search(lbl) for lbl in (turn_clicked_labels or []))
+    )
+    if not in_listing:
+        return None, None
+    try:
+        som_tags = get_som_tags_summary()
+    except Exception:
+        som_tags = []
+    tgt_lbl = _extract_requested_slot_label(name, args, som_tags=som_tags)
+    if not tgt_lbl or not _GLOBAL_TOP_SEARCH_RE.search(tgt_lbl):
+        return None, None
+    if re.search(r"\b(?:another|different|new)\s+(?:movie|film|show|event|product|item)\b", turn_user_text, re.I):
+        return None, None
+
+    inpage_focused = None
+    try:
+        inpage_focused = _focus_inpage_filter_search(scope="active", record_focus=True)
+    except Exception:
+        inpage_focused = None
+    try:
+        fresh_img = capture_screen_jpeg_b64(grid=True, som=True)
+    except Exception:
+        fresh_img = None
+    try:
+        fresh_tags = get_som_tags_summary()
+    except Exception:
+        fresh_tags = []
+
+    err: dict[str, Any] = {
+        "ok": False,
+        "wrong_global_search": True,
+        "blocked_target": tgt_lbl,
+    }
+    if inpage_focused is not None:
+        _ex, _ey, ename = inpage_focused
+        err["redirected_to_inpage_filter"] = ename
+        err["selection_ready"] = True
+        err["error"] = (
+            f"Blocked clicking global top-bar '{tgt_lbl}' because it leaves this showtimes/listing page. "
+            f"Opened and focused the page's in-page filter box ('{ename}') instead — call type_text({{'text': '<short venue name>', 'press_enter': True}}) right now."
+        )
+    else:
+        err["error"] = (
+            f"Blocked clicking global top-bar '{tgt_lbl}' while already inside this showtimes/listing page (it would navigate away). "
+            f"Scroll down or call click_ui_element({{'name': '<slot>', 'near': '<venue>'}}) directly instead."
+        )
+    if fresh_tags:
+        err["tags"] = fresh_tags
+    return err, fresh_img
+
+
+_VENUE_PREPOSITION_RE = re.compile(r"\b(?:in|at)\s+([a-z0-9][a-z0-9:'&\-\s]{1,65})", re.I)
+_VENUE_STOP_BOUNDARY_RE = re.compile(
+    r"\b(?:for\s+(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tonight|morning|evening|night)"
+    r"|today|tomorrow|day\s+after\s+tomorrow|any\s*time|anywhere|anything|your\s+wish"
+    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+    r"|theatre|theater|showtimes?|ahow|show|tickets?|seats?|morning|afternoon|evening|night"
+    r"|\d{1,2}[:\s]\d{2}(?:\s*(?:am|pm))?|\d{1,2}\s*(?:am|pm))\b",
+    re.I,
+)
+_NON_VENUE_WORDS = frozenset({
+    "chrome", "edge", "brave", "firefox", "safari", "browser", "bookmyshow", "youtube", "spotify",
+    "whatsapp", "notepad", "explorer", "downloads", "documents", "pictures", "desktop",
+    "english", "hindi", "telugu", "tamil", "kannada", "malayalam", "marathi", "bengali",
+    "2d", "3d", "4dx", "imax", "dolby", "background", "foreground", "full", "fullscreen",
+    "this", "that", "here", "screen", "the", "a", "an", "my",
+})
+_CLOSE_FILTER_CLICK_RE = re.compile(r"^(?:close|clear|cancel)\s+search$|^clear\s+filter$", re.I)
+
+
+def _extract_requested_venue(text: str) -> str:
+    """Extract an explicit venue/location constraint (e.g. 'in amb cinemas') cleanly without app/language false hits."""
+    s = " ".join(str(text or "").strip().split())
+    if not s:
+        return ""
+    # Prefer the latest segment first when user switched constraints via clarification/refinement.
+    segments = [seg.strip() for seg in re.split(r"\|\s*(?:LATEST\s+USER\s+CHANGE|CLARIFICATION\s+ANSWER)\s*:\s*", s) if seg.strip()]
+    for seg in reversed(segments):
+        for m in _VENUE_PREPOSITION_RE.finditer(seg):
+            raw = m.group(1).strip(" ,.-:")
+            cut = _VENUE_STOP_BOUNDARY_RE.search(raw)
+            if cut and cut.start() > 0:
+                raw = raw[:cut.start()].strip(" ,.-:")
+            elif cut and cut.start() == 0:
+                continue
+            words = re.findall(r"[a-z0-9]+", raw.lower())
+            if not words:
+                continue
+            while words and words[0] in ("the", "a", "an"):
+                words.pop(0)
+            if not words or all(w in _NON_VENUE_WORDS for w in words):
+                continue
+            if len(words) == 1 and (words[0] in _NON_VENUE_WORDS or len(words[0]) < 3):
+                continue
+            return " ".join(raw.split())[:60]
+    return ""
+
+
+def _venue_already_confirmed(venue: str, active_filter: str, clicked_labels: list[str], win_title: str) -> bool:
+    """Return True if the requested venue is already active via filter search, clicked item, or title."""
+    v_toks = [t for t in re.findall(r"[a-z0-9]+", str(venue or "").lower()) if len(t) >= 3 and t not in _NON_VENUE_WORDS]
+    if not v_toks:
+        return False
+    pools = [str(active_filter or "").lower(), str(win_title or "").lower()] + [str(c or "").lower() for c in (clicked_labels or [])]
+    for p in pools:
+        if not p:
+            continue
+        if v_toks[0] in p and sum(1 for tk in v_toks if tk in p) >= max(1, len(v_toks) // 2):
+            return True
+    return False
+
+
+def _apply_pre_slot_venue_and_filter_guards(
+    name: str,
+    args: dict,
+    turn_user_text: str,
+    turn_clicked_labels: list[str],
+    turn_active_inpage_filter: str,
+) -> tuple[dict | None, dict]:
+    """Keep active filter intact (block speculative Close search) and enforce explicit 'in <venue>' constraints on slots."""
+    if name not in ("click_ui_element", "click_tag", "click_screen") or not turn_user_text:
+        return None, args
+    if (
+        name == "click_ui_element"
+        and turn_active_inpage_filter
+        and _CLOSE_FILTER_CLICK_RE.match(" ".join(str(args.get("name") or "").strip().lower().split()))
+        and not re.search(r"\b(?:clear|reset|close|cancel)\b", turn_user_text.lower())
+    ):
+        return {
+            "ok": False,
+            "close_search_clears_filter": True,
+            "error": (
+                f"Blocked '{args.get('name')}' because '{turn_active_inpage_filter}' filter is active (closing/clearing search resets the filtered list!). "
+                f"Click a matching visible item or pass near={turn_active_inpage_filter!r} on your target slot directly."
+            ),
+        }, args
+
+    req_venue = _extract_requested_venue(turn_user_text)
+    if not req_venue:
+        return None, args
+    if name == "click_ui_element" and args.get("near"):
+        return None, args
+
+    try:
+        som_tags = get_som_tags_summary()
+    except Exception:
+        som_tags = []
+    slot_lbl = _extract_requested_slot_label(name, args, som_tags=som_tags)
+    if not slot_lbl or not _TIME_SLOT_CLICK_RE.search(slot_lbl):
+        return None, args
+    if _venue_already_confirmed(req_venue, turn_active_inpage_filter, turn_clicked_labels, _active_window_title()):
+        return None, args
+
+    if name == "click_ui_element":
+        new_args = {k: v for k, v in args.items() if k != "index"}
+        new_args["near"] = req_venue
+        print(f"[VENUE_GUARD] Enforced near={req_venue!r} on slot '{slot_lbl}'", flush=True)
+        return None, new_args
+
+    return {
+        "ok": False,
+        "wrong_venue_unfiltered": True,
+        "requested_venue": req_venue,
+        "blocked_slot": slot_lbl,
+        "error": (
+            f"Blocked bare slot '{slot_lbl}' via {name} because user requested '{req_venue}', which has not been filtered or matched yet. "
+            f"Call click_ui_element({{'name': {slot_lbl!r}, 'near': {req_venue!r}}}) directly instead."
+        ),
+    }, args
+
+
+def _check_pre_slot_date_gate(
+    name: str,
+    args: dict,
+    turn_user_text: str,
+    turn_clicked_labels: list[str],
+    turn_date_selected: bool,
+    gate_blocks: int = 0,
+) -> tuple[dict | None, str | None, list[dict] | None, bool]:
+    """Block premature clock-slot clicks on a non-today date and auto-click verified date pills as fallback."""
+    if turn_date_selected or name not in ("click_ui_element", "click_tag", "click_screen"):
+        return None, None, None, False
+    from datetime import datetime
+
+    now_dt = datetime.now()
+    target_dt = _resolve_requested_date(turn_user_text, now_dt=now_dt)
+    if target_dt is None or target_dt.date() == now_dt.date():
+        return None, None, None, False
+
+    try:
+        som_tags = get_som_tags_summary()
+    except Exception:
+        som_tags = []
+    slot_lbl = _extract_requested_slot_label(name, args, som_tags=som_tags)
+    if not slot_lbl or not _TIME_SLOT_CLICK_RE.search(slot_lbl):
+        return None, None, None, False
+
+    if (
+        _clicked_labels_match_date([slot_lbl], target_dt)
+        or _clicked_labels_match_date(turn_clicked_labels, target_dt)
+        or _window_title_shows_date(_active_window_title(), target_dt)
+    ):
+        return None, None, None, False
+
+    scored_cands = _locate_date_candidates_scored(target_dt)
+    if not scored_cands and _window_browser_key(_active_window_title()):
+        try:
+            pyautogui.press("home")
+            time.sleep(0.38)
+            scored_cands = _locate_date_candidates_scored(target_dt)
+        except Exception:
+            pass
+    cands = [fmt for _sc, _raw, fmt in scored_cands]
+
+    tab_lbl = f"{target_dt.strftime('%a').upper()} {target_dt.strftime('%d')}"
+    day_lbl = f"{target_dt.day:02d}"
+
+    # Deterministic fallback: if we located an unambiguous date pill (score >= 85), select it automatically once.
+    if scored_cands and scored_cands[0][0] >= 85:
+        _best_sc, best_raw, best_fmt = scored_cands[0]
+        try:
+            xy_res, xy_img = _perform_xy_click(
+                int(best_raw["cx"]),
+                int(best_raw["cy"]),
+                delay=0.48,
+                som=True,
+                include_snapshot=True,
+                post_change_settle=0.12,
+            )
+        except Exception:
+            xy_res, xy_img = None, None
+        if isinstance(xy_res, dict) and xy_res.get("ok"):
+            err_auto: dict[str, Any] = {
+                "ok": False,
+                "date_not_selected_yet": False,
+                "auto_selected_date": best_fmt["name"],
+                "requested_date": target_dt.strftime("%Y-%m-%d"),
+                "requested_day_label": tab_lbl,
+                "blocked_slot": slot_lbl,
+                "date_candidates": cands,
+                "active_window": _active_window_title(),
+                "hint": f"Screen & tags ALREADY reflect '{tab_lbl}' — inspect the visible timeslots directly without calling see_screen().",
+                "error": (
+                    f"Blocked stale slot '{slot_lbl}' because {target_dt.strftime('%A, %d %b')} ('{tab_lbl}' / '{day_lbl}') "
+                    f"was not selected yet. Fallback auto-clicked date '{best_fmt['name']}' at (x={best_fmt['x']}, y={best_fmt['y']}) "
+                    f"and refreshed the screen — immediately select the best available time slot from this updated screenshot."
+                ),
+            }
+            if xy_res.get("tags"):
+                err_auto["tags"] = xy_res["tags"]
+            if xy_res.get("visible_elements") is not None:
+                err_auto["visible_elements"] = xy_res["visible_elements"]
+            return err_auto, xy_img, cands, True
+
+    try:
+        fresh_img = capture_screen_jpeg_b64(grid=True, som=True)
+    except Exception:
+        fresh_img = None
+    try:
+        fresh_tags = get_som_tags_summary()
+    except Exception:
+        fresh_tags = []
+
+    err: dict[str, Any] = {
+        "ok": False,
+        "date_not_selected_yet": True,
+        "requested_date": target_dt.strftime("%Y-%m-%d"),
+        "requested_day_label": tab_lbl,
+        "blocked_slot": slot_lbl,
+    }
+    if gate_blocks >= 2:
+        err["stop_and_inform_user"] = True
+        err["error"] = (
+            f"Requested date {target_dt.strftime('%A, %d %b')} ('{tab_lbl}' / '{day_lbl}') could not be selected after fallback retries. "
+            f"Stop scrolling/retrying and briefly inform the user."
+        )
+    elif cands:
+        err["date_candidates"] = cands
+        err["error"] = (
+            f"Blocked clicking clock slot '{slot_lbl}' because user requested {target_dt.strftime('%A, %d %b')} "
+            f"('{tab_lbl}' / '{day_lbl}'), which has NOT been selected yet. "
+            f"Click the requested date FIRST using date_candidates ({cands[0]['name']!r} at x={cands[0]['x']}, y={cands[0]['y']} via click_screen), "
+            f"then inspect the refreshed screen before selecting a time slot."
+        )
+    else:
+        err["error"] = (
+            f"Blocked clicking clock slot '{slot_lbl}' because user requested {target_dt.strftime('%A, %d %b')} "
+            f"('{tab_lbl}' / '{day_lbl}'), which has NOT been selected yet. "
+            f"Look for a visible date selector/calendar dropdown and click '{tab_lbl}' / '{day_lbl}' FIRST, or stop and inform the user if unavailable."
+        )
+    if fresh_tags:
+        err["tags"] = fresh_tags
+    return err, fresh_img, cands, False
+
+
+_BOOKING_TRANSITION_RE = re.compile(
+    r"\b(?:book|tickets?|showtimes?|reserve|schedule|availability|flights?|trains?|buses?)\b",
+    re.I,
+)
+_DATE_CUE_RESULT_RE = re.compile(
+    r"\b(?:today|tomorrow|sun|mon|tue|wed|thu|fri|sat)\b",
+    re.I,
+)
+
+
+def _extract_date_candidates_from_result(res: dict, target_dt) -> list[dict]:
+    """Zero-cost fast match for target_dt directly from already-captured visible_elements and tags."""
+    if not isinstance(res, dict) or target_dt is None:
+        return []
+    wd_abbr = target_dt.strftime("%a").lower()
+    wd_full = target_dt.strftime("%A").lower()
+    mon_abbr = target_dt.strftime("%b").lower()
+    day2 = f"{target_dt.day:02d}"
+    day_re = re.compile(rf"\b0?{target_dt.day}\b")
+    out: list[dict] = []
+    seen_xy: set[tuple[int, int]] = set()
+    for key in ("visible_elements", "tags"):
+        seq = res.get(key)
+        if not isinstance(seq, list):
+            continue
+        for item in seq:
+            if not isinstance(item, dict):
+                continue
+            nm = str(item.get("name") or "").strip()
+            low = " ".join(nm.lower().split())
+            if not low:
+                continue
+            toks = set(re.findall(r"[a-z0-9]+", low))
+            strong = (day_re.search(low) and (wd_abbr in toks or wd_full in toks or mon_abbr in toks)) or (low == day2)
+            if not strong:
+                continue
+            if "x" in item and "y" in item:
+                nx, ny = int(item["x"]), int(item["y"])
+            elif isinstance(item.get("xy"), (list, tuple)) and len(item["xy"]) == 2:
+                nx, ny = int(item["xy"][0]), int(item["xy"][1])
+            else:
+                continue
+            k = (nx // 12, ny // 12)
+            if k in seen_xy:
+                continue
+            seen_xy.add(k)
+            out.append({"name": nm, "type": str(item.get("type") or "Control"), "x": nx, "y": ny})
+    return out[:6]
+
+
+def _should_preserve_selected_date(
+    new_goal: str,
+    prev_date_iso: str,
+    prev_hwnd: int,
+    cur_hwnd: int,
+) -> bool:
+    """Return True when continuing on the same window & resolved calendar date so date isn't re-clicked."""
+    if not prev_date_iso:
+        return False
+    if prev_hwnd and cur_hwnd and cur_hwnd != prev_hwnd:
+        return False
+    dt = _resolve_requested_date(new_goal)
+    return dt is not None and dt.strftime("%Y-%m-%d") == prev_date_iso
+
+
+def _has_clock_slots_in_result(res: dict) -> bool:
+    """Return True when a tool result already exposes clock-time slot items (e.g. '08:25 AM')."""
+    if not isinstance(res, dict):
+        return False
+    for key in ("tags", "visible_elements"):
+        seq = res.get(key)
+        if not isinstance(seq, list):
+            continue
+        for item in seq:
+            if isinstance(item, dict) and _TIME_SLOT_CLICK_RE.search(str(item.get("name") or "")):
+                return True
+    return False
+
+
+def _should_probe_date_candidates(last_nm: str, last_args: dict, last_r: dict) -> tuple[bool, bool]:
+    """Return (should_probe, is_booking_nav) when a completed step likely landed on a date-selectable page."""
+    if _has_clock_slots_in_result(last_r):
+        return True, False
+    if last_nm in ("click_ui_element", "click_tag"):
+        clicked_txt = " ".join(
+            str(v or "") for v in ((last_args or {}).get("name"), last_r.get("clicked"), last_r.get("label"))
+        )
+        if _BOOKING_TRANSITION_RE.search(clicked_txt):
+            return True, True
+    if last_nm in ("see_screen", "list_ui_elements", "press_hotkey", "scroll_screen"):
+        for key in ("tags", "visible_elements"):
+            seq = last_r.get(key)
+            if isinstance(seq, list) and any(
+                isinstance(it, dict) and _DATE_CUE_RESULT_RE.search(str(it.get("name") or ""))
+                for it in seq
+            ):
+                return True, False
+    return False, False
+
+
+def _auto_choice_goal_note(
+    text: str,
+    now_dt=None,
+    clicked_labels=None,
+    date_confirmed: bool = False,
+    date_candidates: list[dict] | None = None,
+) -> str:
+    """Return explicit resolved-date constraint & non-stopping auto-choice guidance across any workflow."""
+    from datetime import datetime as _dt_ac
+
+    s = " ".join(str(text or "").strip().split())
+    notes: list[str] = []
+    ref_dt = now_dt if now_dt is not None else _dt_ac.now()
+    target_dt = _resolve_requested_date(s, now_dt=ref_dt)
+    if (
+        target_dt is not None
+        and target_dt.date() != ref_dt.date()
+        and not date_confirmed
+        and not _clicked_labels_match_date(clicked_labels, target_dt)
+    ):
+        tab_lbl = f"{target_dt.strftime('%a').upper()} {target_dt.strftime('%d')}"
+        day_lbl = f"{target_dt.day:02d}"
+        if date_candidates:
+            c0 = date_candidates[0]
+            notes.append(
+                f" DATE CONSTRAINT: User requested {target_dt.strftime('%A, %d %b')} ('{tab_lbl}' / '{day_lbl}'). "
+                f"Click date_candidates[0] ({c0['name']!r} at x={c0['x']}, y={c0['y']} via click_screen) FIRST right now BEFORE filtering venues or picking a time slot."
+            )
+        else:
+            notes.append(
+                f" DATE CONSTRAINT: User requested {target_dt.strftime('%A, %d %b')} (date pill/tab e.g. '{tab_lbl}' / '{day_lbl}') — "
+                f"click '{tab_lbl}' or '{day_lbl}' FIRST once visible (do NOT scroll unnecessarily when dates/slots are visible; NEVER click a time slot on Today's date)."
+            )
+    if _AUTO_CHOICE_RE.search(s):
+        notes.append(
+            " Honor every explicit constraint stated by the user (date, location, app/provider, quantity), and ONLY pick the first/best available option for unspecified choices (such as time/slot when 'anytime') — NEVER stop to ask the user to pick."
+        )
+    return "".join(notes)
+
+
 def _is_post_reply_refinement(tx_str: str, resumable_goal: str, resumable_app: str, age_s: float) -> bool:
     """Return True when a follow-up utterance adjusts an active paused/recent goal rather than starting a fresh query."""
     if not resumable_goal or age_s > 240.0:
@@ -1421,8 +2248,9 @@ async def main(
     text_input_queue=None,
     on_user_text=None,
     on_file_chooser=None,
+    on_toggle_mic=None,
 ):
-    global _STATUS_CALLBACK, _FILE_CHOOSER_CALLBACK
+    global _STATUS_CALLBACK, _FILE_CHOOSER_CALLBACK, _GESTURE_TOGGLE_MIC_CB
     APP_EXIT.clear()
     TURN_ABORT.clear()
 
@@ -1439,6 +2267,7 @@ async def main(
 
     _STATUS_CALLBACK = _status_reply_cb if on_reply is not None else None
     _FILE_CHOOSER_CALLBACK = on_file_chooser
+    _GESTURE_TOGGLE_MIC_CB = on_toggle_mic
     def _warm_disk_and_semantic() -> None:
         try:
             disk_assistant.warm_index()
@@ -1450,6 +2279,13 @@ async def main(
     threading.Thread(target=_ensure_ocr_worker, daemon=True).start()
     threading.Thread(target=_warm_disk_and_semantic, daemon=True).start()
     screen_recall.start_recorder(app_exit_event=APP_EXIT)
+    hand_gestures.start_if_enabled(
+        run_tool_fn=run_tool,
+        status_cb=_report_status,
+        active_title_fn=_active_window_title,
+        toggle_mic_fn=_GESTURE_TOGGLE_MIC_CB,
+        app_exit_event=APP_EXIT,
+    )
     keys = load_gemini_keys()
     ws_base = (
         "wss://generativelanguage.googleapis.com/ws/"
@@ -1827,6 +2663,11 @@ async def main(
                 turn_user_text: str = ""
                 turn_action_clauses: list[str] = []
                 turn_executed_steps: list[str] = []
+                turn_clicked_labels: list[str] = []
+                turn_date_selected: bool = False
+                turn_date_gate_blocks: int = 0
+                turn_pending_date_cands: list[dict] = []
+                turn_active_inpage_filter: str = ""
                 turn_active_app: str = ""
                 turn_active_hwnd: int = 0
                 turn_active_is_browser: bool = False
@@ -1837,6 +2678,8 @@ async def main(
                 last_resumable_opened: set[str] = set()
                 last_resumable_opened_order: list[str] = []
                 last_resumable_ts: float = 0.0
+                last_resumable_date_iso: str = ""
+                last_resumable_date_hwnd: int = 0
                 turn_seq: int = 0
                 turn_origin: str = "speech"
                 turn_ui_cache: dict = {}
@@ -1907,10 +2750,10 @@ async def main(
                 def _begin_user_turn(raw_text: str, *, is_speech: bool = True) -> bool:
                     """Reset, adapt, or extend turn state for a spoken or typed user utterance. Return False if ignored/aborted."""
                     global _LAST_MEDIA_INTENT, _LAST_FS_INTENT, _LAST_PAUSE_ACTION_TS, _LAST_PLAY_ACTION_TS, _LAST_MEDIA_TOGGLE_TS, _LAST_MEDIA_TOGGLE_INTENT, _LAST_USER_UTTERANCE
-                    nonlocal turn_nav_blocked_reason, turn_user_text, turn_action_clauses
+                    nonlocal turn_nav_blocked_reason, turn_user_text, turn_action_clauses, turn_date_selected, turn_date_gate_blocks, turn_active_inpage_filter
                     nonlocal turn_active_app, turn_active_hwnd, turn_active_is_browser, turn_seq, last_in_tx_ts, reply_finished_after_tx
                     nonlocal turn_origin, turn_ui_cache, paused_clarification_goal, clar_resolved_seq_at_pause, last_model_question_ts, turn_tool_token
-                    nonlocal last_resumable_goal, last_resumable_app, last_resumable_hwnd, last_resumable_is_browser, last_resumable_opened, last_resumable_opened_order, last_resumable_ts
+                    nonlocal last_resumable_goal, last_resumable_app, last_resumable_hwnd, last_resumable_is_browser, last_resumable_opened, last_resumable_opened_order, last_resumable_ts, last_resumable_date_iso, last_resumable_date_hwnd
                     tx_clean = str(raw_text or "").strip()
                     if not tx_clean:
                         return False
@@ -1967,6 +2810,11 @@ async def main(
                         reply_emitted_text = ""
                         turn_flushed = False
                         turn_executed_steps.clear()
+                        turn_clicked_labels.clear()
+                        turn_date_selected = False
+                        turn_date_gate_blocks = 0
+                        turn_pending_date_cands.clear()
+                        turn_active_inpage_filter = ""
                         turn_action_clauses.clear()
                         turn_ui_cache.clear()
                         dismiss_file_chooser()
@@ -1982,6 +2830,8 @@ async def main(
                         last_resumable_opened.clear()
                         last_resumable_opened_order.clear()
                         last_resumable_ts = 0.0
+                        last_resumable_date_iso = ""
+                        last_resumable_date_hwnd = 0
                         _LAST_USER_UTTERANCE = ""
                         turn_nav_blocked_reason = None
                         reply_finished_after_tx = False
@@ -2026,8 +2876,16 @@ async def main(
                             turn_media_state.clear()
                             turn_failed_sigs.clear()
                             turn_executed_steps.clear()
+                            turn_clicked_labels.clear()
+                            _prev_res_date_iso = last_resumable_date_iso
+                            _prev_res_date_hwnd = last_resumable_date_hwnd
+                            turn_date_selected = False
+                            turn_date_gate_blocks = 0
+                            turn_pending_date_cands.clear()
+                            turn_active_inpage_filter = ""
                             turn_ui_cache.clear()
                             turn_nav_blocked_reason = None
+                            _preserve_date_ok = False
                             if mid_override:
                                 player.clear()
                                 upd_kind = _classify_mid_task_update(tx_clean, prev_goal_text)
@@ -2061,6 +2919,7 @@ async def main(
                                     paused_clarification_goal = ""
                                     last_resumable_goal = turn_user_text
                                     last_resumable_ts = now_tx
+                                    _preserve_date_ok = True
                             elif not pre_clar_goal and _is_bare_resume_phrase(tx_clean) and last_resumable_goal and (now_tx - last_resumable_ts) < 240.0:
                                 turn_user_text = last_resumable_goal
                                 turn_opened_apps.clear()
@@ -2071,6 +2930,7 @@ async def main(
                                 turn_active_is_browser = last_resumable_is_browser
                                 last_resumable_ts = now_tx
                                 paused_clarification_goal = ""
+                                _preserve_date_ok = True
                             elif not pre_clar_goal and last_resumable_goal and _is_post_reply_refinement(tx_clean, last_resumable_goal, last_resumable_app, now_tx - last_resumable_ts):
                                 turn_opened_apps.clear()
                                 turn_opened_apps.update(last_resumable_opened)
@@ -2083,28 +2943,42 @@ async def main(
                                 last_resumable_goal = turn_user_text
                                 last_resumable_ts = now_tx
                                 paused_clarification_goal = ""
+                                _preserve_date_ok = True
                             else:
-                                turn_opened_apps.clear()
-                                turn_opened_apps_order.clear()
-                                turn_active_app = ""
-                                turn_active_hwnd = 0
-                                turn_active_is_browser = False
-                                if pre_clar_goal and _classify_mid_task_update(tx_clean, pre_clar_goal) == "refine":
+                                is_clar_refine = bool(pre_clar_goal and _classify_mid_task_update(tx_clean, pre_clar_goal) == "refine")
+                                if is_clar_refine:
                                     turn_user_text = f"{pre_clar_goal} | CLARIFICATION ANSWER: {tx_clean}"
+                                    _preserve_date_ok = True
                                 else:
+                                    turn_opened_apps.clear()
+                                    turn_opened_apps_order.clear()
+                                    turn_active_app = ""
+                                    turn_active_hwnd = 0
+                                    turn_active_is_browser = False
                                     turn_user_text = tx_clean
                                 paused_clarification_goal = ""
                                 if not re.match(r"^(?:what|why|how|who|when|where|hi|hello|hey|thanks|thank\s+you)\b", turn_user_text.lower()):
                                     last_resumable_goal = turn_user_text
-                                    last_resumable_app = ""
-                                    last_resumable_hwnd = 0
-                                    last_resumable_is_browser = False
-                                    last_resumable_opened.clear()
-                                    last_resumable_opened_order.clear()
+                                    if not is_clar_refine:
+                                        last_resumable_app = ""
+                                        last_resumable_hwnd = 0
+                                        last_resumable_is_browser = False
+                                        last_resumable_opened.clear()
+                                        last_resumable_opened_order.clear()
                                     last_resumable_ts = now_tx
+                            _cur_hw_chk = int(turn_active_hwnd or last_resumable_hwnd or _active_window_hwnd() or 0)
+                            if _preserve_date_ok and _should_preserve_selected_date(turn_user_text, _prev_res_date_iso, _prev_res_date_hwnd, _cur_hw_chk):
+                                turn_date_selected = True
+                                last_resumable_date_iso = _prev_res_date_iso
+                                last_resumable_date_hwnd = _prev_res_date_hwnd or _cur_hw_chk
+                            else:
+                                last_resumable_date_iso = ""
+                                last_resumable_date_hwnd = 0
                             turn_action_clauses = _extract_action_queue(turn_user_text)
                         _LAST_USER_UTTERANCE = turn_user_text
                         reply_finished_after_tx = False
+                        if not is_cont and not is_abort_stop and on_reply is not None:
+                            on_reply("", True, persist=False, is_status=False)
                         if is_speech:
                             _dispatch_user_text(turn_user_text, is_speech=True)
                     last_in_tx_ts = now_tx
@@ -2257,8 +3131,9 @@ async def main(
                     turn_flushed = False
 
                 async def handle_tool_call(tc: dict, expected_seq: int | None = None, expected_tok: int | None = None):
-                    nonlocal turn_nav_blocked_reason, turn_active_app, turn_active_hwnd, turn_active_is_browser
-                    nonlocal last_resumable_goal, last_resumable_app, last_resumable_hwnd, last_resumable_is_browser, last_resumable_opened, last_resumable_opened_order, last_resumable_ts
+                    nonlocal turn_nav_blocked_reason, turn_active_app, turn_active_hwnd, turn_active_is_browser, turn_date_selected, turn_date_gate_blocks, turn_pending_date_cands, turn_active_inpage_filter
+                    nonlocal last_resumable_goal, last_resumable_app, last_resumable_hwnd, last_resumable_is_browser, last_resumable_opened, last_resumable_opened_order, last_resumable_ts, last_resumable_date_iso, last_resumable_date_hwnd
+                    nonlocal turn_flushed, raw_reply_buf, reply_emitted_text
                     def _turn_aborted() -> bool:
                         if TURN_ABORT.is_set() or APP_EXIT.is_set():
                             return True
@@ -2287,6 +3162,7 @@ async def main(
                             batch_ui_mutated = False
                             batch_input_blocked_reason: str | None = None
                             batch_queue_halt_reason: str | None = None
+                            last_fc_args: dict = {}
                             for fc in tc.get("functionCalls") or []:
                                 fc_id = fc.get("id")
                                 if fc_id and fc_id in cancelled_tool_ids:
@@ -2360,6 +3236,66 @@ async def main(
                                 if blocked is not None:
                                     responses.append({"id": fc_id, "name": name, "response": {"result": blocked}})
                                     continue
+                                if turn_user_text:
+                                    redir_err, redir_img = await asyncio.to_thread(
+                                        _check_global_search_redirect,
+                                        name,
+                                        args,
+                                        turn_user_text,
+                                        list(turn_clicked_labels),
+                                        turn_date_selected,
+                                    )
+                                    if redir_err is not None:
+                                        if redir_img:
+                                            pending_images.append(redir_img)
+                                        if redir_err.get("selection_ready"):
+                                            batch_input_blocked_reason = None
+                                            turn_nav_blocked_reason = None
+                                        batch_queue_halt_reason = redir_err.get("error") or "Use the in-page filter instead of the global site search."
+                                        print(f"[GUARD] Redirected global search '{redir_err.get('blocked_target', '')}' -> {redir_err.get('redirected_to_inpage_filter', 'blocked')}", flush=True)
+                                        responses.append({"id": fc_id, "name": name, "response": {"result": redir_err}})
+                                        continue
+                                if not turn_date_selected and turn_user_text:
+                                    gate_err, gate_img, gate_cands, gate_auto_ok = await asyncio.to_thread(
+                                        _check_pre_slot_date_gate,
+                                        name,
+                                        args,
+                                        turn_user_text,
+                                        list(turn_clicked_labels),
+                                        turn_date_selected,
+                                        turn_date_gate_blocks,
+                                    )
+                                    if gate_err is not None:
+                                        if gate_cands:
+                                            turn_pending_date_cands = list(gate_cands)
+                                        if gate_img:
+                                            pending_images.append(gate_img)
+                                        if gate_auto_ok:
+                                            turn_date_selected = True
+                                            if gate_err.get("requested_date"):
+                                                last_resumable_date_iso = str(gate_err["requested_date"])
+                                                last_resumable_date_hwnd = int(turn_active_hwnd or await asyncio.to_thread(_active_window_hwnd) or 0)
+                                            print(f"[FALLBACK] Auto-clicked requested date '{gate_err.get('auto_selected_date', '')}' before slot '{gate_err.get('blocked_slot', '')}'", flush=True)
+                                        else:
+                                            turn_date_gate_blocks += 1
+                                            print(f"[GATE] Blocked premature slot click on {name}: {gate_err.get('blocked_slot', '')}", flush=True)
+                                        batch_queue_halt_reason = gate_err.get("error") or "Select the requested date before picking a time slot."
+                                        responses.append({"id": fc_id, "name": name, "response": {"result": gate_err}})
+                                        continue
+                                if turn_user_text:
+                                    vg_err, args = await asyncio.to_thread(
+                                        _apply_pre_slot_venue_and_filter_guards,
+                                        name,
+                                        args,
+                                        turn_user_text,
+                                        list(turn_clicked_labels),
+                                        turn_active_inpage_filter,
+                                    )
+                                    if vg_err is not None:
+                                        batch_queue_halt_reason = vg_err.get("error") or "Venue/filter guard triggered."
+                                        print(f"[VENUE_GUARD] Blocked {name}: {vg_err.get('blocked_slot', args.get('name', ''))}", flush=True)
+                                        responses.append({"id": fc_id, "name": name, "response": {"result": vg_err}})
+                                        continue
                                 if (
                                     turn_active_app
                                     and turn_active_app not in turn_pending_apps
@@ -2847,6 +3783,35 @@ async def main(
                                     step_scope = turn_active_app or _canonical_app_key(_active_window_title()) or "desktop"
                                     bkey_s = _window_browser_key(_active_window_title())
                                     turn_executed_steps.append(f"{step_scope}:{name}")
+                                    if name == "click_ui_element" and args.get("near") and res.get("near_matched"):
+                                        turn_clicked_labels.append(str(res["near_matched"]).strip())
+                                    if name in ("click_ui_element", "click_tag", "click_screen"):
+                                        _cl_vals = [
+                                            str(v).strip()
+                                            for v in (res.get("clicked"), res.get("label"))
+                                            if str(v or "").strip()
+                                        ]
+                                        if name == "click_ui_element" and args.get("name"):
+                                            _arg_nm = str(args["name"]).strip()
+                                            if _arg_nm and _arg_nm not in _cl_vals:
+                                                if not _cl_vals or any(_cl.lower() in _arg_nm.lower() for _cl in _cl_vals):
+                                                    _cl_vals.append(_arg_nm)
+                                        for _cl_v in _cl_vals:
+                                            turn_clicked_labels.append(_cl_v)
+                                        _req_dt_ok = _resolve_requested_date(turn_user_text)
+                                        if _req_dt_ok is not None and not turn_date_selected:
+                                            if _clicked_labels_match_date(_cl_vals, _req_dt_ok):
+                                                turn_date_selected = True
+                                            elif turn_pending_date_cands:
+                                                _xy_n = _click_xy_norm(name, args, res)
+                                                if _xy_n is not None and any(
+                                                    abs(_xy_n[0] - float(c["x"])) <= 45 and abs(_xy_n[1] - float(c["y"])) <= 45
+                                                    for c in turn_pending_date_cands
+                                                ):
+                                                    turn_date_selected = True
+                                            if turn_date_selected:
+                                                last_resumable_date_iso = _req_dt_ok.strftime("%Y-%m-%d")
+                                                last_resumable_date_hwnd = int(turn_active_hwnd or await asyncio.to_thread(_active_window_hwnd) or 0)
                                     if (
                                         (name == "press_hotkey" and tuple(KEY_ALIASES.get(str(k).lower().strip(), str(k).lower().strip()) for k in (args.get("keys") or [])) == ("ctrl", "c"))
                                         or (name == "click_ui_element" and str(args.get("name") or "").strip().lower() in ("copy", "copy link", "copy url"))
@@ -2928,6 +3893,11 @@ async def main(
                                             or "search" in box_hint
                                         ):
                                             turn_submitted_queries.add((q_scope, f"__box__:{box_hint}"))
+                                    _box_nm_f = str(res.get("search_box_name") or "").lower()
+                                    if q_norm and res.get("search_submitted") and not _is_spotify_window() and "whatsapp" not in (_active_window_title() or "").lower():
+                                        turn_active_inpage_filter = str(args.get("text") or "").strip()
+                                    elif _box_nm_f and "clear" in _box_nm_f:
+                                        turn_active_inpage_filter = ""
                                 if (
                                     name == "type_text"
                                     and isinstance(res, dict)
@@ -2974,6 +3944,7 @@ async def main(
                                             pending_images[-1] = ap_img
                                         else:
                                             pending_images.append(ap_img)
+                                last_fc_args = args
                                 responses.append({"id": fc_id, "name": name, "response": {"result": res}})
                             if responses and len(turn_action_clauses) >= 2 and not _turn_aborted():
                                 q_hint = _build_queue_hint(
@@ -2993,7 +3964,7 @@ async def main(
                                 if (
                                     isinstance(last_r, dict)
                                     and last_r.get("ok")
-                                    and last_nm in ("click_ui_element", "click_tag", "type_text")
+                                    and last_nm in ("click_ui_element", "click_tag", "type_text", "scroll_screen", "list_ui_elements", "press_hotkey", "see_screen")
                                     and "next_step" not in last_r
                                     and "pasted_message_sent" not in last_r
                                 ):
@@ -3019,14 +3990,47 @@ async def main(
                                             )
                                     elif (
                                         " | LATEST USER CHANGE: " in turn_user_text
-                                        or re.search(r"\b(?:buy|book|order|purchase|checkout|pay|payment|proceed|continue|complete|finish|subscribe|apply|submit|register|qr)\b", turn_user_text.lower())
+                                        or " | CLARIFICATION ANSWER: " in turn_user_text
+                                        or re.search(r"\b(?:buy|book|select|reserve|schedule|order|purchase|checkout|pay|payment|proceed|continue|complete|finish|subscribe|apply|submit|register|qr)\b", turn_user_text.lower())
                                     ):
+                                        from datetime import datetime as _dt_gs
+
+                                        _gs_now = _dt_gs.now()
+                                        _gs_req_dt = _resolve_requested_date(turn_user_text, now_dt=_gs_now)
+                                        _proactive_cands: list[dict] = []
+                                        if (
+                                            _gs_req_dt is not None
+                                            and _gs_req_dt.date() != _gs_now.date()
+                                            and not turn_date_selected
+                                            and not _clicked_labels_match_date(turn_clicked_labels, _gs_req_dt)
+                                            and not _window_title_shows_date(_active_window_title(), _gs_req_dt)
+                                        ):
+                                            _proactive_cands = _extract_date_candidates_from_result(last_r, _gs_req_dt)
+                                            if not _proactive_cands:
+                                                _probe_now, _probe_nav = _should_probe_date_candidates(last_nm, last_fc_args, last_r)
+                                                if _probe_now:
+                                                    _proactive_cands = await asyncio.to_thread(_locate_date_candidates_for_target, _gs_req_dt)
+                                            if _proactive_cands:
+                                                turn_pending_date_cands = list(_proactive_cands)
+                                                last_r["date_candidates"] = _proactive_cands
+                                        auto_note = _auto_choice_goal_note(
+                                            turn_user_text,
+                                            now_dt=_gs_now,
+                                            clicked_labels=turn_clicked_labels,
+                                            date_confirmed=turn_date_selected,
+                                            date_candidates=_proactive_cands or None,
+                                        )
+                                        has_open_choice = bool(_AUTO_CHOICE_RE.search(turn_user_text))
+                                        stop_note = "(only stop at final payment authorization/QR/OTP)." if has_open_choice else "(only stop at final payment authorization/QR/OTP or explicit user ambiguity)."
                                         last_r["goal_state"] = {
                                             "active_goal": turn_user_text[:240],
                                             "reminder": (
-                                                "Continue immediately from the updated screenshot to finish ALL remaining steps of active_goal. "
-                                                "Do NOT stop on intermediate confirmation, Terms/Accept, Skip, or Continue popups — handle them to reach the requested payment/QR/final screen "
-                                                "(only stop at final payment authorization/QR/OTP or explicit user ambiguity)."
+                                                "Continue immediately from the updated screenshot to finish remaining steps of active_goal. "
+                                                "Stay SILENT while running intermediate actions, and ONLY click an intermediate confirmation/skip/continue popup "
+                                                "if that exact button is visibly present in this screenshot/tags/visible_elements (NEVER guess 'Accept'/'Pay' if not shown, "
+                                                "and NEVER claim Checkout/Payment is open until payment options visibly appear) "
+                                                + stop_note
+                                                + auto_note
                                             ),
                                         }
                             for img_b64 in pending_images:
@@ -3040,10 +4044,29 @@ async def main(
                                 })):
                                     return
                             if responses:
-                                if reply_chunks:
-                                    pre_tool_txt = _clean_spoken_text("".join(reply_chunks)).rstrip()
-                                    if pre_tool_txt and re.search(r"[.!?।…][\"'\)\]]*$", pre_tool_txt):
-                                        _finish_reply_turn()
+                                any_tool_err = any(
+                                    isinstance(r_it.get("response", {}).get("result"), dict)
+                                    and r_it["response"]["result"].get("ok") is False
+                                    for r_it in responses
+                                )
+                                if any_tool_err:
+                                    # Stop optimistic narration that was streaming in parallel with an action that just failed.
+                                    last_errored = responses[-1].get("response", {}).get("result")
+                                    if isinstance(last_errored, dict) and not last_errored.get("auto_selected_date"):
+                                        if turn_flushed or reply_chunks or raw_reply_buf:
+                                            player.clear()
+                                            reply_chunks.clear()
+                                            raw_reply_buf = ""
+                                            reply_emitted_text = ""
+                                            turn_flushed = False
+                                            if on_reply is not None:
+                                                on_reply("", True, persist=False, is_status=False)
+                                        last_errored.setdefault(
+                                            "speech_guard",
+                                            "Action failed (ok=False) — do NOT claim the step, seat selection, or payment screen succeeded; inspect the updated screenshot/error first.",
+                                        )
+                                elif reply_chunks or raw_reply_buf:
+                                    _finish_reply_turn()
                                 await ws_send(json.dumps({"toolResponse": {"functionResponses": responses}}))
                             if APP_EXIT.is_set():
                                 await asyncio.sleep(0.12)
@@ -3239,11 +4262,7 @@ async def main(
                                     rule_goal_clean = rule_goal
                                 _begin_user_turn(rule_goal_clean, is_speech=False)
                                 rule_goal = rule_goal_clean
-                            auto_choice_note = (
-                                " Rule specifies 'anytime'/'anywhere'/'anything'/'any'/'your wish' — NEVER stop to ask for city, theater, showtime, or option; pick the first/default available option and complete ALL steps."
-                                if re.search(r"\b(?:any\s*time|any\s*where|anything|any|your\s+wish|you\s+decide)\b", rule_goal.lower())
-                                else ""
-                            )
+                            auto_choice_note = _auto_choice_goal_note(rule_goal)
                             prompt_m = (
                                 f"[MONITOR TRIGGERED #{p_mid}] Condition matched ({p_rule['watch_type']}): {p_desc}. "
                                 f"Execute the user's rule now: {rule_goal or 'Notify the user cleanly.'}{auto_choice_note}"
@@ -3646,10 +4665,12 @@ async def main(
             await asyncio.sleep(retry_delay)
     finally:
         screen_recall.stop_recorder()
+        hand_gestures.stop_watcher()
         _MONITOR_MANAGER.clear_all()
         dismiss_file_chooser()
         _STATUS_CALLBACK = None
         _FILE_CHOOSER_CALLBACK = None
+        _GESTURE_TOGGLE_MIC_CB = None
         mic_stream.stop()
         mic_stream.close()
         player.stop()
@@ -3681,6 +4702,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         APP_EXIT.set()
         screen_recall.stop_recorder()
+        hand_gestures.stop_watcher()
         _stop_ocr_worker()
         if ui is not None:
             ui.quit()

@@ -1,6 +1,6 @@
 # Jarvis-Beta (Desktop Jarvis)
 
-A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, Multi-Doc Cross-Compare Q&A (`pypdf`), a Context-Aware Tone Rewriter & Clean Code/LeetCode Paster, a persistent Personal Memory Graph (`memory.json`), Offline Fallback Mode *(Under Development)*, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
+A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`gemini-4-live`) with live screen streaming, multi-layer Windows UI Automation, built-in `Windows.Media.Ocr`, Set-of-Marks (`[1] [2] ...`) visual tagging, a 60-minute Visual Time-Machine, Live Screen X-Ray (Groq / Gemini web deal & repo lookup), Smart Region / Thumbnail / QR Auto-Cropping, a Per-Application Windows Volume Mixer, Multi-Doc Cross-Compare Q&A (`pypdf`), a Context-Aware Tone Rewriter & Clean Code/LeetCode Paster, a persistent Personal Memory Graph (`memory.json`), Smart Booking/Venue/Canvas Guards, Offline Fallback Mode *(Under Development)*, Opt-In Webcam Hand Gestures *(Under Development)*, opt-in Groq <-> Gemini hybrid `.env` routing, offline image/PDF shrinking & conversion, autonomous background monitors, a transparent floating mascot overlay with a built-in Settings menu, and fast semantic disk lookup + cross-app file sharing.
 
 ---
 
@@ -15,7 +15,7 @@ A Windows desktop voice & vision AI assistant powered by the Gemini Live API (`g
 - **Click-Through Top-Bar Mascot:** Per-pixel alpha layered window (`UpdateLayeredWindow` + `WS_EX_NOACTIVATE`) with 4×-supersampled rendering, edge-aware bar expansion (left/center/right), spring bounce, blinking eyes, smooth letter-by-letter floating captions, mic mute, speaker mute (captions-only by default), live-screen toggle, numbered interactive file chooser overlay, and spherical implosion exit animation.
 - **Mascot Menu UI (`≡` Button):** 4×-AA matte charcoal interface with smooth single-window slide+fade transitions, spring scrolling, and 5 tabs:
   - **How to Use** — quick start guide & control overview
-  - **Features** — 16 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, Per-App Audio Mixer, Multi-Doc Q&A, Smart Writer, Personal Memory Vault, and Offline Fallback *(Under Development)*
+  - **Features** — 18 categorized bento cards covering Voice & Vision, Apps & Tabs, Media & Video, Cross-App Share & Reader, Visual Time-Machine, Offline File Studio, Monitors, System Controls, Live Screen X-Ray, Hybrid AI Router, Smart Snip, Per-App Audio Mixer, Multi-Doc Q&A, Smart Writer, Personal Memory Vault, Offline Fallback *(Under Development)*, Webcam Hand Gestures *(Under Development)*, and Workflow Guards (plus a quick **Hand Gestures (Dev)** sidebar toggle)
   - **Voice & Shortcuts** — spoken examples across all capabilities & keyboard shortcut reference
   - **Settings** — live customization without hand-editing `.env`
   - **About** — active model, voice, FPS, speed, accent, key count, and config paths
@@ -88,6 +88,17 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 - **Local `[CHAT]` Command Execution:** Automatically activates whenever internet drops (`_wait_until_network_back()`), letting typed chat commands still open/close apps and local files, pick `[1..N]` matches, toggle Wi-Fi/Bluetooth/Dark Mode, check battery/CPU/RAM/brightness, adjust media/per-app volume, capture screenshots, check time/date, and query local saved memories without internet.
 - **Local Offline Voice (`OfflineVoiceBridge`) — *Under Development*:** Uses `sherpa-onnx` Moonshine Tiny ONNX + Silero VAD (cached once in `%APPDATA%\Jarvis-Beta\models\stt\`) with Windows `System.Speech` fallback and voice target validation. Still under active development — offline `[CHAT]` is reliable, while live microphone transcription in noisy environments/accents continues to be refined.
 
+### 17. Opt-In Webcam Hand Gestures *(Under Development)* (`hand_gestures.py`)
+- **Off by Default (`HAND_GESTURES=0`):** Never touches your webcam until explicitly turned on per session via the Mascot Menu **Hand Gestures (Dev)** toggle or voice/chat (`hand_gestures`). Cleanly releases the webcam on toggle-off, exit, or menu close.
+- **Local CPU Inference (Zero AI Quota):** Uses MediaPipe (`hand_landmarker.task` & `face_landmarker.task`, cached once under `%APPDATA%\Jarvis-Beta\models\gestures\`) over OpenCV DirectShow capture:
+  - **Open Palm** *(held steady ~0.55s, unlatches on lower/fist)*: **Play / Pause** active media.
+  - **Finger on Lips** *(index tip near mouth ~0.25s)*: Toggle Mute / Unmute for Windows system audio (`HAND_GESTURE_MUTE_TARGET=system`) or Jarvis mic (`HAND_GESTURE_MUTE_TARGET=mic`).
+- **Status:** *(Under Development)* — detection accuracy varies with lighting, camera angle, and overlapping face/hand gestures.
+
+### 18. Smart Date, Venue & Canvas Safety Guards (`desktop_jarvis.py`, `jarvis_tools.py`, `jarvis_vision.py`)
+- **Pre-Slot Date Gate & Cross-Turn Memory:** Dynamically resolves non-today date requests (`"tomorrow"`, `"Monday"`, `"03 Jan"`), blocks premature clock-time clicks on Today's default slots, auto-selects verified date pills via UIA/OCR strip coordinates (`Home` fallback if scrolled off), preserves the selected date across follow-up clarifications on the same window, and verifies `Home`/`End` navigation hotkeys.
+- **Venue Filter & Global-Search Redirect:** Preserves active in-page filters (blocking accidental `'Close search'` clicks), redirects top-navbar sitewide searches into local filter inputs (`_focus_inpage_filter_search`) once inside a listing/showtimes view, enforces explicit `"in <venue>"` constraints via automatic `near=` injection, matches partial/misspelled venues without brand confusion, and refuses blind `click_tag` guesses inside loaded `<canvas>` seat maps.
+
 ---
 
 ## Project Structure
@@ -95,7 +106,7 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 | File | Purpose |
 | :--- | :--- |
 | `desktop_jarvis.py` | Main Gemini Live runtime, audio WSOLA playback, turn guards, tool queue, offline reconnect router, and live screen streaming hook |
-| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 32 `TOOLS` declarations |
+| `jarvis_prompts.py` | Gemini/Groq model config, URL rules, system instructions, API key helpers, and all 33 `TOOLS` declarations |
 | `jarvis_vision.py` | Multi-layer Windows UIA tree walker, persistent `Windows.Media.Ocr` worker, canvas seat-grid annotation, and SoM badges |
 | `jarvis_apps.py` | Start Menu/PWA cache, window management, browser tab control, chooser overlay emission, and HUD status callbacks |
 | `jarvis_media.py` | Media playback verification, WebView2 focus bridge helpers, volume/slider control, and fullscreen state verification |
@@ -110,6 +121,7 @@ Saved atomically to `%APPDATA%\Jarvis-Beta\settings.json` (`jarvis_config.py`):
 | `llm_router.py` | Live `.env`-hot-reloaded router (`gemini` / `groq` / `auto`) for WhatsApp replies, extractors, visual monitors, screen recall, disk images, doc Q&A, and smart writer |
 | `smart_snip.py` | Targeted thumbnail, card, QR code, modal, and `[x1, y1, x2, y2]` screen cropper with UIA/OCR pairing and dual clipboard export |
 | `memory_graph.py` | Persistent local Personal Memory Graph (`memory.json`, 256-dim `gemini-embedding-001` index) for saving, recalling, settling, and forgetting facts |
+| `hand_gestures.py` | *(Under Development)* Opt-in local MediaPipe + OpenCV webcam gesture controller (`Open Palm`=Play/Pause, `Finger on Lips`=Mute/Unmute) |
 | `offline_commands.py` | *(Under Development)* Local `[CHAT]` command parser + `OfflineVoiceBridge` (`sherpa-onnx` Moonshine Tiny ONNX / `System.Speech` fallback) during disconnects |
 | `audio_mixer.py` | Per-application Windows Core Audio mixer (`list`, `set`, `up`, `down`, `mute`, `unmute`, `duck_others`) via `comtypes` |
 | `system_controls.py` | Direct Windows controls (brightness, battery, CPU/RAM, Wi-Fi, Bluetooth, Dark Mode, Lock PC, and PNG screenshot capture) |
@@ -145,8 +157,9 @@ Packages in `requirements.txt`:
 - `pycaw==20260927`
 - `psutil>=7`
 - `sherpa-onnx>=2.0`
+- `mediapipe>=1.5`
 
-*(Note: `pypdf` accelerates vector PDF text extraction cleanly alongside Pillow + WinRT `PdfDocument`, and `sherpa-onnx` powers local neural voice transcription when the one-time STT models are cached in `%APPDATA%\Jarvis-Beta\models\stt\`.)*
+*(Note: `pypdf` accelerates vector PDF text extraction cleanly alongside Pillow + WinRT `PdfDocument`, `sherpa-onnx` powers local voice transcription when cached in `%APPDATA%\Jarvis-Beta\models\stt\`, and `mediapipe` powers opt-in webcam hand gestures when cached in `%APPDATA%\Jarvis-Beta\models\gestures\`.)*
 
 ### 3. Configure API Keys
 Launch `Jarvis.pyw` / `Jarvis-Beta.exe` to use the graphical API key setup dialog, or create a `.env` file in the repository root (git-ignored):
@@ -169,6 +182,8 @@ Optional environment variables (voice, FPS, spoken speed, startup toggles, accen
 - `SMART_WRITER_PROVIDER` (default: `auto` — `groq` | `gemini` | `auto`)
 - `MEMORY_GRAPH_PROVIDER` (default: `auto` — `groq` | `gemini` | `auto`)
 - `OFFLINE_VOICE` (default: `1` — set `0` to keep offline fallback chat-only; feature under development)
+- `HAND_GESTURES` (default: `0` — opt-in per session via Menu or voice; feature under development)
+- `HAND_GESTURE_MUTE_TARGET` (default: `system` — `system` | `mic` for finger-on-lips mute toggle)
 - `LLM_HELPER_PROVIDER` (default: `gemini` — master switch for `WA_REPLY_PROVIDER`, `WA_EXTRACT_PROVIDER`, `VISUAL_MONITOR_PROVIDER`, `SCREEN_RECALL_PROVIDER`, `DISK_IMAGE_PROVIDER`, and `FOLDER_QA_PROVIDER`)
 - `JARVIS_RECALL_RETENTION_SECS` / `JARVIS_RECALL_MAX_RAM_MB` / `JARVIS_RECALL_MAX_ENTRIES` / `JARVIS_RECALL_POLL_SECS` (Visual Time-Machine limits; defaults: `3600`s, `18` MB, `240` frames, `2.5`s)
 
@@ -205,7 +220,7 @@ Outputs `dist\Jarvis-Beta.exe` cleanly (supports `--diag` runtime diagnostics ch
 
 ## Built-in Tools
 
-`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `compare_disk_files`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `smart_write`, `memory_vault`, `execute_goal`, and `quit_jarvis`.
+`open_app`, `list_open_windows`, `list_installed_apps`, `focus_window`, `close_window`, `manage_tabs`, `list_ui_elements`, `click_ui_element`, `click_tag`, `click_screen`, `see_screen`, `type_text`, `press_hotkey`, `scroll_screen`, `manage_monitors`, `find_disk_files`, `read_disk_file`, `compare_disk_files`, `organize_downloads`, `send_file_whatsapp`, `paste_disk_file`, `delete_chat_message`, `system_control`, `transform_and_send_file`, `recall_screen_history`, `xray_screen`, `smart_snip`, `app_audio`, `smart_write`, `memory_vault`, `hand_gestures`, `execute_goal`, and `quit_jarvis`.
 
 ---
 

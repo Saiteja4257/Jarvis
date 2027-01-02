@@ -169,6 +169,8 @@ MODEL_ENV_DEFAULTS: dict[str, str] = {
     "SMART_WRITER_PROVIDER": "auto",
     "MEMORY_GRAPH_PROVIDER": "auto",
     "OFFLINE_VOICE": "1",
+    "HAND_GESTURES": "0",
+    "HAND_GESTURE_MUTE_TARGET": "system",
     "GROQ_CODE_MODEL": "llama-3.3-70b-versatile",
 }
 
@@ -200,6 +202,43 @@ def get_env_setting(key: str, default: str = "", *, prefer_env_file: bool = True
     if raw_env:
         return raw_env
     return default
+
+
+def set_env_setting(key: str, value: str | None, target_path: pathlib.Path | None = None) -> pathlib.Path:
+    """Update a single key cleanly inside .env (or remove when value is None) and sync os.environ."""
+    k = str(key or "").strip()
+    if not k:
+        raise ValueError("Environment key cannot be empty.")
+    dest = target_path or get_save_env_path()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    clean_v = _clean_key(str(value or "")) if value is not None else ""
+    existing_lines: list[str] = []
+    if dest.exists():
+        try:
+            existing_lines = dest.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            existing_lines = []
+    kept: list[str] = []
+    replaced = False
+    for raw_line in existing_lines:
+        stripped = raw_line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            if stripped.split("=", 1)[0].strip() == k:
+                if clean_v:
+                    kept.append(f"{k}={clean_v}")
+                replaced = True
+                continue
+        kept.append(raw_line)
+    if not replaced and clean_v:
+        kept.append(f"{k}={clean_v}")
+    dest.write_text("\n".join(kept).rstrip() + "\n", encoding="utf-8")
+    if clean_v:
+        os.environ[k] = clean_v
+        _ENV_FILE_SNAPSHOT[k] = clean_v
+    else:
+        os.environ.pop(k, None)
+        _ENV_FILE_SNAPSHOT.pop(k, None)
+    return dest
 
 
 def get_model_config() -> dict[str, str]:

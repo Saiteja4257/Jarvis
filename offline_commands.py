@@ -337,6 +337,12 @@ def parse_offline_command(raw_text: str) -> tuple[str, dict[str, Any], str] | No
         mode = "on" if act in ("on", "enable") else ("off" if act in ("off", "disable") else act)
         return "system_control", {"action": "bluetooth", "mode": mode}, f"Bluetooth {mode}"
 
+    m_hg = re.match(r"^(?:turn\s+|switch\s+)?(on|off|enable|disable|start|stop|toggle)\s+(?:the\s+)?(?:webcam\s+)?hand\s+gestures?$|^hand\s+gestures?\s+(on|off|enable|disable|start|stop|toggle|status)$", low)
+    if m_hg:
+        act = (m_hg.group(1) or m_hg.group(2) or "status").lower()
+        mapped = "start" if act in ("on", "enable", "start") else ("stop" if act in ("off", "disable", "stop") else act)
+        return "hand_gestures", {"action": mapped}, f"Hand gestures {mapped}"
+
     m_dark = re.match(r"^(?:turn\s+|switch\s+)?(on|off|enable|disable|toggle)\s+(?:the\s+)?(dark|light)\s+mode$|^(dark|light)\s+mode\s+(on|off|enable|disable|toggle)$", low)
     if m_dark:
         if m_dark.group(1):

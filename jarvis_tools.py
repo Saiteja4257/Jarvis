@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     import disk_assistant
     import file_transform
     import folder_qa
+    import hand_gestures
     import memory_graph
     import os
     import pyautogui
@@ -94,6 +95,7 @@ if TYPE_CHECKING:
         _find_spotify_play_buttons,
         _find_video_click_target,
         _focused_input_info,
+        _focus_inpage_filter_search,
         _inspect_player_play_pause,
         _is_active_window_fullscreen,
         _is_browser_fullscreen,
@@ -180,6 +182,7 @@ if TYPE_CHECKING:
         execute_goal_loop,
         get_som_tags_summary,
     )
+    _GESTURE_TOGGLE_MIC_CB: Any
     _LAST_CLICKED_UI_TARGET: str
     _LAST_MEDIA_INTENT: str
     _LAST_MEDIA_TOGGLE_INTENT: str
@@ -997,6 +1000,18 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             ),
             None,
         )
+    if name == "hand_gestures":
+        return (
+            hand_gestures.run_hand_gestures_tool(
+                args,
+                run_tool_fn=run_tool,
+                status_cb=_report_status,
+                active_title_fn=_active_window_title,
+                toggle_mic_fn=_GESTURE_TOGGLE_MIC_CB,
+                app_exit_event=APP_EXIT,
+            ),
+            None,
+        )
     if name == "organize_downloads":
         res_org = disk_assistant.organize_downloads(
             action=str(args.get("action") or "preview"),
@@ -1135,17 +1150,23 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                     items.insert(0, se)
         via = "uia"
         q_low_arg = query.strip().lower()
+        is_date_q = bool(
+            q_low_arg in ("mon", "tue", "wed", "thu", "fri", "sat", "sun", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+            or (q_low_arg.isdigit() and 1 <= int(q_low_arg) <= 31)
+            or re.fullmatch(r"(?:[a-z]{3,9}\s+\d{1,2}|\d{1,2}\s+[a-z]{3,9})", q_low_arg)
+        )
         skip_query_ocr = q_low_arg in ("search", "close", "pause", "play", "resume", "fullscreen", "full screen", "audio", "mute", "unmute", "volume")
+        whole_pat_lu = rf"(?<![a-z0-9]){re.escape(q_low_arg)}(?![a-z0-9])" if q_low_arg else ""
         has_whole_tok = (
-            any(re.search(rf"(?<![a-z0-9]){re.escape(q_low_arg)}(?![a-z0-9])", str(it.get("name") or "").lower()) for it in items)
-            if (query and items)
+            any(re.search(whole_pat_lu, str(it.get("name") or "").lower()) for it in items)
+            if (query and items and whole_pat_lu)
             else False
         )
         need_rich_fallback = bool(
             query
             and scope == "active"
             and not skip_query_ocr
-            and (not items or ((len(q_low_arg) <= 3 or _is_seat_code_query(query)) and not has_whole_tok))
+            and (not items or ((is_date_q or len(q_low_arg) <= 3 or _is_seat_code_query(query)) and not has_whole_tok))
         )
         if need_rich_fallback:
             extra_items: list[dict] = []
@@ -1157,13 +1178,17 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 extra_items = _find_colocated_ui_pair(query, scope="active")
                 if extra_items:
                     via = "spatial_pair"
-            if not extra_items and (len(q_low_arg) <= 3 or not items):
+            if not extra_items and (is_date_q or len(q_low_arg) <= 3 or not items):
                 extra_items = _find_text_or_ocr_anchors(query, scope="active")[:40]
                 if extra_items:
                     via = "text_or_ocr"
             if extra_items:
                 items = extra_items
-        if (q_low_arg in ("mon", "tue", "wed", "thu", "fri", "sat", "sun") or (q_low_arg.isdigit() and 1 <= int(q_low_arg) <= 31)) and items and scope == "active":
+        if is_date_q and items and whole_pat_lu:
+            exact_date_items = [it for it in items if re.search(whole_pat_lu, str(it.get("name") or "").lower())]
+            if exact_date_items:
+                items = exact_date_items
+        if is_date_q and items and scope == "active":
             sp_nodes = _collect_spatial_ui_nodes(scope="active")
             for it in items:
                 if str(it.get("name") or "").strip().lower() == q_low_arg:
@@ -1175,6 +1200,11 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                     if companion:
                         items_combo = sorted(companion[:2] + [{"name": it["name"], "cy": it["cy"]}], key=lambda n: n["cy"])
                         it["name"] = " ".join(str(c["name"]).strip() for c in items_combo)
+        has_whole_after = (
+            any(re.search(whole_pat_lu, str(it.get("name") or "").lower()) for it in items)
+            if (is_date_q and items and whole_pat_lu)
+            else bool(items)
+        )
         res = {
             "ok": True,
             "scope": scope,
@@ -1185,6 +1215,21 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         }
         if via != "uia":
             res["via"] = via
+        img_lu = None
+        if is_date_q and scope == "active":
+            if not items or not has_whole_after:
+                img_lu = capture_screen_jpeg_b64(grid=True, som=True)
+                som_lu = get_som_tags_summary()
+                if som_lu:
+                    res["tags"] = som_lu
+                res["hint"] = (
+                    f"No exact visible date element matched '{query}'. Inspect the attached annotated screenshot/tags (or press ['home'] / scroll up to reach top date strip) and call click_ui_element with the combined weekday + day (e.g. 'SUN 03') or click_tag — "
+                    "NEVER pick a time/slot on Today/default date if the requested date is not selected yet."
+                )
+            else:
+                res["hint"] = (
+                    "If switching calendar dates, click the matching combined date element via click_ui_element (or its coordinates) BEFORE selecting any time/slot."
+                )
         if not query and scope == "active" and len(items) < 28:
             try:
                 vis_txt = _collect_screen_text(max_items=40)
@@ -1207,7 +1252,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                     )
             except Exception:
                 pass
-        return res, None
+        return res, img_lu
 
     if name == "click_ui_element":
         target = str(args.get("name") or "").strip().lower()
@@ -2016,11 +2061,38 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             return row_ok
 
         if near_q and scope == "active":
-            _nq_toks = [tk for tk in re.findall(r"[a-z0-9]+", near_q.lower()) if len(tk) >= 2]
-            _nq_find_short = " ".join(_nq_toks[:2]) if len(_nq_toks) >= 2 else (_nq_toks[0] if _nq_toks else near_q)
+            from difflib import SequenceMatcher as _SM_nq
 
-            def _lookup_near_anchors(scroll_u: bool = False, use_ocr: bool = False) -> list[dict]:
-                # Require strict token match (allow_fuzzy=False) so e.g. another Gachibowli theater cannot match 'AMB Cinemas: Gachibowli'.
+            _GENERIC_ANCHOR_NOISE = frozenset({
+                "cinema", "cinemas", "theatre", "theatres", "theater", "theaters",
+                "multiplex", "mall", "imax", "screen", "screens", "plaza", "hall",
+                "center", "centre", "laser", "dolby", "atmos", "barco", "4k", "3d",
+            })
+            _nq_toks = [tk for tk in re.findall(r"[a-z0-9]+", near_q.lower()) if len(tk) >= 2]
+            _nq_dist_toks = [tk for tk in _nq_toks if tk not in _GENERIC_ANCHOR_NOISE] or list(_nq_toks)
+            _nq_key_tok = max(_nq_dist_toks, key=len) if _nq_dist_toks else ""
+            _nq_find_short = " ".join(_nq_dist_toks[:2]) if len(_nq_dist_toks) >= 2 else (_nq_dist_toks[0] if _nq_dist_toks else near_q)
+
+            def _anchor_matches_fuzzy(lbl_text: str) -> bool:
+                if not _nq_dist_toks:
+                    return False
+                low_l = str(lbl_text or "").lower()
+                words_l = re.findall(r"[a-z0-9]+", low_l)[:12]
+                if not words_l:
+                    return False
+                def _tok_ok(tk: str) -> bool:
+                    if len(tk) <= 3:
+                        return tk in words_l
+                    return (tk in low_l) or any(_SM_nq(None, tk, w).ratio() >= 0.78 for w in words_l if len(w) >= 3)
+                # Preserve lead brand token; require full match for <=2 distinctive tokens and N-1 for 3+.
+                if not _tok_ok(_nq_dist_toks[0]):
+                    return False
+                hits_cnt = sum(1 for tk in _nq_dist_toks if _tok_ok(tk))
+                req_hits = len(_nq_dist_toks) if len(_nq_dist_toks) <= 2 else max(2, len(_nq_dist_toks) - 1)
+                return hits_cnt >= req_hits
+
+            def _lookup_near_anchors(scroll_u: bool = False, use_ocr: bool = False, allow_dist_fuzzy: bool = True) -> list[dict]:
+                # Require strict token match first so e.g. another Gachibowli venue cannot match 'AMB Cinemas: Gachibowli'.
                 ah = _find_ui_elements_by_name(near_q, scope=scope, allow_fuzzy=False, allow_scroll_into_view=scroll_u)
                 if not ah and _nq_find_short and _nq_find_short != near_q.lower():
                     ah = _find_ui_elements_by_name(_nq_find_short, scope=scope, allow_fuzzy=False, allow_scroll_into_view=scroll_u)
@@ -2028,6 +2100,14 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                     ah = _find_text_or_ocr_anchors(near_q, scope=scope, allow_ocr=use_ocr)
                 if not ah and _nq_find_short and _nq_find_short != near_q.lower():
                     ah = _find_text_or_ocr_anchors(_nq_find_short, scope=scope, allow_ocr=False)
+                if not ah and allow_dist_fuzzy and _nq_dist_toks:
+                    sp_pool = _collect_spatial_ui_nodes(scope=scope)
+                    f_hits = [n for n in sp_pool if _anchor_matches_fuzzy(n["name"])]
+                    if not f_hits and _nq_key_tok and len(_nq_key_tok) >= 4:
+                        f_hits = _find_ui_elements_by_name(_nq_key_tok, scope=scope, allow_fuzzy=True, allow_scroll_into_view=scroll_u)
+                        f_hits = [n for n in f_hits if _anchor_matches_fuzzy(n["name"])]
+                    if f_hits:
+                        ah = _sort_ui_reading_order(f_hits)
                 return ah
 
             anchor_hits = _lookup_near_anchors(scroll_u=True, use_ocr=True)
@@ -2043,7 +2123,8 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 _sw_ns, _sh_ns = pyautogui.size()
                 _prev_th_ns = _screen_thumb()
                 _is_browser_ns = _has_doc_ns and bool(_window_browser_key(_active_window_title()))
-                if _is_browser_ns and _prev_th_ns is not None and _nq_find_short:
+                _cf_term = _nq_key_tok if (_nq_key_tok and len(_nq_key_tok) >= 4 and len(_nq_dist_toks) >= 2) else _nq_find_short
+                if _is_browser_ns and _prev_th_ns is not None and _cf_term:
                     for _cf_try in range(2):
                         if _abort_wait(0.01):
                             break
@@ -2053,7 +2134,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                                 pyautogui.press("escape")
                                 break
                             if _cf_try == 0:
-                                _type_unicode_text(_nq_find_short, animate=False, interval=0.0)
+                                _type_unicode_text(_cf_term, animate=False, interval=0.0)
                             pyautogui.press("enter")
                             if _abort_wait(0.16):
                                 pyautogui.press("escape")
@@ -2074,10 +2155,11 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                             break
                         _prev_th_ns = _cf_th
                 if (not anchor_hits or not row_matched) and _is_browser_ns and _prev_th_ns is not None:
-                    for _ip_q in (
-                        [_nq_find_short]
-                        + ([_nq_toks[0]] if len(_nq_toks) >= 2 and len(_nq_toks[0]) >= 4 and _nq_toks[0] != _nq_find_short else [])
-                    ):
+                    _ip_list = []
+                    for _cand_ip in (_nq_find_short, _nq_key_tok, _nq_dist_toks[0] if _nq_dist_toks else ""):
+                        if _cand_ip and len(_cand_ip) >= 3 and _cand_ip not in _ip_list:
+                            _ip_list.append(_cand_ip)
+                    for _ip_q in _ip_list:
                         if not _ip_q or _abort_wait(0.01):
                             break
                         if not _try_inpage_filter_search(_ip_q, scope=scope):
@@ -2091,7 +2173,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                                 break
                 if (not anchor_hits or not row_matched) and _has_doc_ns and _prev_th_ns is not None:
                     pyautogui.moveTo(_sw_ns // 2, _sh_ns // 2, duration=0.02)
-                    _lead_toks = _nq_toks[:2] if len(_nq_toks) >= 2 else _nq_toks
+                    _lead_toks = _nq_dist_toks[:2] if len(_nq_dist_toks) >= 2 else _nq_dist_toks
                     for _sc_i in range(5):
                         if _abort_wait(0.01):
                             break
@@ -2109,6 +2191,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                             near_q.lower() in n["name"].lower()
                             or (_nq_toks and all(tk in n["name"].lower() for tk in _nq_toks))
                             or (_lead_toks and all(tk in n["name"].lower() for tk in _lead_toks))
+                            or _anchor_matches_fuzzy(n["name"])
                             for n in _sp_sc
                         )
                         if not _has_nq and not anchor_hits:
@@ -2475,9 +2558,18 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             return err_amb, amb_img
 
         match = candidates[0]
+        _is_date_pill_target = bool(
+            re.search(
+                r"\b(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|"
+                r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b",
+                target,
+            )
+            and re.search(r"\b\d{1,2}\b", target)
+        )
         if (
             scope == "active"
             and match["type"] in ("Group", "Custom", "Pane", "Text")
+            and not _is_date_pill_target
             and not args.get("double")
             and not is_close_req
             and not is_back_req
@@ -2548,6 +2640,8 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 pass
         if (
             scope == "active"
+            and not _is_date_pill_target
+            and not re.fullmatch(r"0?\d{1,2}", target)
             and (
                 match["type"] == "Text"
                 or (
@@ -2971,9 +3065,14 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 )
         if (is_search_trigger or is_clear_search_btn) and scope == "active":
             opened_edits = _find_search_edit(scope=scope, split_sidebar=is_wa or is_split_chat)
-            if not opened_edits:
-                time.sleep(0.08)
-                opened_edits = _find_search_edit(scope=scope, split_sidebar=is_wa or is_split_chat)
+            if (not opened_edits or (match["cy"] >= int(sh_c * 0.18) and opened_edits[0]["cy"] < int(sh_c * 0.16))):
+                time.sleep(0.10)
+                inpage_focused = _focus_inpage_filter_search(scope=scope, record_focus=True)
+                if inpage_focused is not None:
+                    f_ex, f_ey, f_ename = inpage_focused
+                    opened_edits = [{"name": f_ename, "type": "Edit", "cx": f_ex, "cy": f_ey}]
+                elif not opened_edits:
+                    opened_edits = _find_search_edit(scope=scope, split_sidebar=is_wa or is_split_chat)
             if opened_edits:
                 res_payload["opened_search_box"] = _format_ui_items(opened_edits, limit=2)
                 is_foc_trig = False
@@ -3893,6 +3992,40 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
         raw_btn = str(args.get("button", "left")).lower()
         in_browser_tag = bool(_window_browser_key(cur_win))
         e_low = str(entry.get("name") or "").strip().lower()
+        _sw_tg, _sh_tg = pyautogui.size()
+        _is_canvas_safe_action = bool(
+            re.search(
+                r"\b(?:pay|accept|agree|continue|proceed|back|close|cancel|skip|filter|apply|confirm|select\s+seats?|retry|done|ok)\b|^0?(?:[1-9]|10)$",
+                e_low,
+            )
+        )
+        if (
+            raw_btn == "left"
+            and in_browser_tag
+            and not _is_canvas_safe_action
+            and (
+                not e_low
+                or entry.get("type") in ("Image", "Custom", "Group", "Pane", "Canvas", "Text")
+                or int(_sh_tg * 0.22) <= int(entry.get("cy", 0)) <= int(_sh_tg * 0.86)
+            )
+            and _detect_canvas_seat_map_ready()
+        ):
+            c_rows_tg = _extract_canvas_seat_rows()
+            err_tg = {
+                "ok": False,
+                "use_canvas_seat_rows": True,
+                "seat_map_canvas_ready": True,
+                "error": (
+                    f"Refused blind click_tag(tag_id={tid}) inside the <canvas> seat map (it lands on unavailable/sold spots). "
+                    "Choose a green Available `avail` (or `pair_x`) coordinate from `canvas_seat_rows` and pass it to click_screen(x, y) directly."
+                ),
+            }
+            if c_rows_tg:
+                err_tg["canvas_seat_rows"] = c_rows_tg
+            c_img_tg = capture_screen_jpeg_b64(grid=True, som=False)
+            if c_img_tg:
+                c_img_tg = _annotate_canvas_seat_grid_b64(c_img_tg, row_ys_override=[r["y"] for r in c_rows_tg] if c_rows_tg else None)
+            return err_tg, c_img_tg
         is_edit_tag = raw_btn == "left" and entry.get("type") in ("Edit", "ComboBox")
         is_seat_nav_tag = (
             e_low in ("select seats", "select seat", "proceed to seats", "book tickets")
@@ -4183,14 +4316,19 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                     if _abort_wait(0.14):
                         break
             else:
-                time.sleep(0.05)
+                time.sleep(0.16)
                 if before_thumb is not None:
-                    while (time.monotonic() - t_start) < 0.30:
+                    while (time.monotonic() - t_start) < 0.36:
                         cur = _screen_thumb()
                         if cur is not None and _thumb_changed(before_thumb, cur):
-                            time.sleep(0.03)
+                            time.sleep(0.06)
                             break
                         time.sleep(0.04)
+            _non_sp_search_next = (
+                "Search/filter results loaded. Do NOT click the search bar, 'Close search', or '✕' (closing/clearing resets your filter!). "
+                "Inspect the returned screenshot, visible_elements, and numbered tags directly and click the matching result or slot "
+                "(or call click_ui_element with near=...) without unnecessary scrolling if it is already visible."
+            )
             res_payload, res_img = _verify_after_action(
                 {
                     "ok": True,
@@ -4212,6 +4350,8 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                             "On Spotify/music apps, ALWAYS click 'Play <song title>' (include the song name; NEVER call bare 'Play' which resumes the bottom player bar!). "
                             "If the user asked to open, go to, play, or select an item, click/play the matching result now; "
                             "if the user ONLY asked to search/find, stop here with these results shown."
+                            if is_sp_before
+                            else _non_sp_search_next
                         )
                     ),
                 },
@@ -4219,6 +4359,8 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                 before_thumb=before_thumb,
                 force_wait=False,
                 som=not bool(sp_play_btns),
+                before_title=before,
+                include_snapshot=not bool(is_sp_before),
             )
             if is_sp_before and not sp_play_btns and isinstance(res_payload, dict) and (time.monotonic() - t_start) < 4.50:
                 fin_dn = _sp_live_doc_name()
@@ -4300,23 +4442,31 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
                         f"{prefix}Search results loaded: {matched_search_rows}. "
                         "IMMEDIATELY click the matching contact via click_ui_element in this turn (do NOT stop, click 'Chats', or click random tags)."
                     )
-                else:
+                elif whatsapp_search_box or any(k in before.lower() for k in _SPLIT_CHAT_APP_HINTS):
                     payload["note"] = (
                         f"{prefix}Search/filter results are updated — do NOT click 'Chats', 'Search', 'End icon button', or unrelated tags. "
                         "If a matching chat is visible, click it immediately; if 'No chats, contacts or messages found' is shown (or no match appears), tell the user it was not found."
                     )
+                else:
+                    payload["note"] = (
+                        "Filter/search results updated on screen. NEVER click 'Close search' / '✕' (that clears the filter!). "
+                        "Inspect the returned screenshot, visible_elements, and tags directly and click the matching item or its slot (e.g. click_ui_element with near=...) without scrolling if already visible."
+                    )
             is_fast_chat_send = bool(submitted and not is_search_flow and not was_auth_field and (foc_is_compose_box or "whatsapp" in before.lower()))
+            is_inpage_filter_rich = bool(from_search and not whatsapp_search_box and text)
             res_payload, res_img = _verify_after_action(
                 payload,
                 delay=(
                     0.0 if (matched_search_rows or wa_no_results)
-                    else (0.28 if whatsapp_search_box
+                    else (0.28 if (whatsapp_search_box or is_inpage_filter_rich)
                     else (0.04 if is_fast_chat_send
-                    else (0.12 if (submitted or from_search) else 0.06)))
+                    else (0.12 if submitted else 0.06)))
                 ),
                 before_thumb=before_thumb,
                 force_wait=False,
+                som=is_inpage_filter_rich,
                 before_title=before,
+                include_snapshot=is_inpage_filter_rich,
             )
         if res_payload.get("screen_changed") is False and before_thumb is not None and (matched_search_rows or wa_no_results):
             try:
@@ -4642,7 +4792,7 @@ def run_tool(name: str, args: dict) -> tuple[dict, str | None]:
             _LAST_MEDIA_TOGGLE_TS = time.monotonic()
             _LAST_MEDIA_TOGGLE_INTENT = _LAST_MEDIA_INTENT
         fullscreen_hotkeys = {("f",), ("f11",)}
-        verify_action_singles = {("escape",), ("delete",), ("enter",), ("f2",), ("f5",), ("f11",), ("f12",)} | media_toggle_hotkeys | fullscreen_hotkeys
+        verify_action_singles = {("escape",), ("delete",), ("enter",), ("home",), ("end",), ("f2",), ("f5",), ("f11",), ("f12",)} | media_toggle_hotkeys | fullscreen_hotkeys
         needs_verify = repeat == 1 and (len(keys) >= 2 or t_keys in nav_hotkeys or t_keys in verify_action_singles)
         fs_before_hk = _is_active_window_fullscreen(scope="active", force_fresh=True) if (t_keys in fullscreen_hotkeys and repeat == 1) else False
         before_thumb = _screen_thumb() if needs_verify else None

@@ -1074,21 +1074,21 @@ def _find_inpage_filter_search_target(scope: str = "active") -> tuple[str, int, 
     return None
 
 
-def _try_inpage_filter_search(query_str: str, scope: str = "active") -> bool:
-    """Click an in-page filter search box/icon below the global header and type query_str to filter the list."""
-    q = " ".join(str(query_str or "").strip().split())
-    if not q or scope != "active":
-        return False
+def _focus_inpage_filter_search(scope: str = "active", *, record_focus: bool = False) -> tuple[int, int, str] | None:
+    """Click an in-page filter icon/box below the global site header and focus its Edit input."""
+    global _LAST_CLICKED_UI_TARGET, _LAST_SEARCH_CLICK_TS, _LAST_SEARCH_TYPED, _LAST_SEARCH_TYPED_TS
+    if scope != "active":
+        return None
     tgt = _find_inpage_filter_search_target(scope=scope)
     if tgt is None:
-        return False
+        return None
     kind, tx, ty, tname = tgt
     sw, sh = pyautogui.size()
     if kind != "edit":
         pyautogui.moveTo(tx, ty, duration=0.02)
         pyautogui.click(tx, ty, button="left")
         if _abort_wait(0.16):
-            return False
+            return None
     edit_pt: tuple[int, int, str] | None = (tx, ty, tname) if kind == "edit" else None
     if edit_pt is None:
         try:
@@ -1112,12 +1112,29 @@ def _try_inpage_filter_search(query_str: str, scope: str = "active") -> bool:
         except Exception:
             edit_pt = None
     if edit_pt is None:
-        return False
+        return None
     ex, ey, ename = edit_pt
     pyautogui.moveTo(ex, ey, duration=0.02)
     pyautogui.click(ex, ey, button="left")
     _ensure_input_control_focused(ename, ex, ey, scope=scope, retry_click=False, settle_timeout=0.12)
     _clear_focused_input_if_needed(ename)
+    if record_focus:
+        _record_wv2_focus("search")
+        _LAST_CLICKED_UI_TARGET = "search"
+        _LAST_SEARCH_CLICK_TS = time.monotonic()
+        _LAST_SEARCH_TYPED = ""
+        _LAST_SEARCH_TYPED_TS = 0.0
+    return ex, ey, ename
+
+
+def _try_inpage_filter_search(query_str: str, scope: str = "active") -> bool:
+    """Click an in-page filter search box/icon below the global header and type query_str to filter the list."""
+    q = " ".join(str(query_str or "").strip().split())
+    if not q or scope != "active":
+        return False
+    edit_pt = _focus_inpage_filter_search(scope=scope, record_focus=False)
+    if edit_pt is None:
+        return False
     _type_unicode_text(q, animate=False, interval=0.0)
     if _abort_wait(0.28):
         return False

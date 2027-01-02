@@ -22,6 +22,7 @@ hiddenimports = [
     "disk_assistant",
     "file_transform",
     "folder_qa",
+    "hand_gestures",
     "llm_router",
     "memory_graph",
     "offline_commands",
@@ -97,6 +98,16 @@ try:
 except Exception:
     pass
 
+# Collect mediapipe & OpenCV opt-in gesture dependencies when installed
+try:
+    mp_datas, mp_bins, mp_hidden = collect_all("mediapipe")
+    cv_datas, cv_bins, cv_hidden = collect_all("cv2")
+    datas += mp_datas + cv_datas
+    binaries += mp_bins + cv_bins
+    hiddenimports += mp_hidden + cv_hidden
+except Exception:
+    pass
+
 # Collect comtypes & generated Windows COM bindings (excluding test suite)
 hiddenimports += [m for m in collect_submodules("comtypes") if not m.startswith("comtypes.test")]
 
@@ -110,7 +121,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["matplotlib", "scipy", "pandas", "pytest", "IPython", "jupyter", "comtypes.test"],
+    excludes=["scipy", "pandas", "pytest", "IPython", "jupyter", "comtypes.test"],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
